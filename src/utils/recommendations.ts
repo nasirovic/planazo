@@ -349,55 +349,153 @@ function stableCirclePos(id: string): number {
   return (hash >>> 0) % 1000;
 }
 
-/**
- * Selecciona `count` títulos rotando de forma determinista según `slot` (cada 2 h de inactividad o rotación manual):
- * - Dentro del mismo `slot`, el orden relativo de los títulos no cambia al marcar uno (solo entra uno nuevo en su hueco).
- * - Al avanzar `slot`, los títulos anteriores pasan al final del ciclo y entran nuevos, pudiendo volver en ciclos futuros.
- * - Prioriza portadas visualmente distintas (`coverImage`) dentro de la misma fila para evitar repeticiones seguidas.
- */
-export function selectDiverseRotatedItems(
-  items: MediaItem[],
-  count: number,
-  slot: number
-): MediaItem[] {
-  if (items.length <= count) {
-    // Aun con pocos elementos, evitar repetir portadas adyacentes si es posible
-    const ordered = [...items].sort(
-      (a, b) =>
-        ((stableCirclePos(a.id) - ((slot * 167) % 1000) + 1000) % 1000) -
-        ((stableCirclePos(b.id) - ((slot * 167) % 1000) + 1000) % 1000)
-    );
-    return ordered;
-  }
-
-  const cursor = ((slot % 1000) * 167) % 1000;
-  const rotated = [...items].sort((a, b) => {
-    const da = (stableCirclePos(a.id) - cursor + 1000) % 1000;
-    const db = (stableCirclePos(b.id) - cursor + 1000) % 1000;
-    return da - db;
-  });
-
+function diversifyCoverOrder(items: MediaItem[]): MediaItem[] {
   const picked: MediaItem[] = [];
   const deferred: MediaItem[] = [];
   const usedCovers = new Set<string>();
 
-  for (const item of rotated) {
-    const coverKey = item.coverImage || `editorial::${item.posterTone || item.id}`;
-    if (!item.coverImage || !usedCovers.has(coverKey)) {
+  for (const item of items) {
+    if (!item.coverImage || !usedCovers.has(item.coverImage)) {
       picked.push(item);
-      if (item.coverImage) usedCovers.add(coverKey);
-      if (picked.length >= count) break;
+      if (item.coverImage) usedCovers.add(item.coverImage);
     } else {
       deferred.push(item);
     }
   }
+  return [...picked, ...deferred];
+}
 
-  for (const item of deferred) {
+/**
+ * Selecciona `count` títulos rotando por rondas sin repetir los mostrados recientemente:
+ * - Dentro de la misma ronda (`slot` y `seenCycleIds` sin cambios), marcar una obra mantiene las demás fijas y solo rellena su hueco.
+ * - Al avanzar de ronda («Rotar ahora» o tras 2 h sin actividad), prioriza SIEMPRE obras no vistas en la vuelta actual.
+ * - Solo cuando se completa la vuelta entera vuelven obras anteriores no marcadas, evitando repetir la ronda inmediatamente anterior.
+ * - Prioriza portadas visualmente distintas (`coverImage`) dentro de la misma fila.
+ */
+export function selectDiverseRotatedItems(
+  items: MediaItem[],
+  count: number,
+  slot: number,
+  seenCycleIds: string[] = []
+): MediaItem[] {
+  if (items.length <= count) {
+    // Nunca reordenar en el sitio las mismas tarjetas cuando no quedan otras sugerencias
+    return diversifyCoverOrder(items);
+  }
+
+  const seenIndex = new Map<string, number>();
+  seenCycleIds.forEach((id, idx) => {
+    if (!seenIndex.has(id)) seenIndex.set(id, idx);
+  });
+
+  const cursor = ((slot % 1000) * 167) % 1000;
+  const sortByCircle = (arr: MediaItem[]) =>
+    [...arr].sort((a, b) => {
+      const da = (stableCirclePos(a.id) - cursor + 1000) % 1000;
+      const db = (stableCirclePos(b.id) - cursor + 1000) % 1000;
+      return da - db;
+    });
+
+  // 1. Priorizar SIEMPRE obras que todavía no han aparecido en esta vuelta del ciclo
+  const unseen = sortByCircle(items.filter((it) => !seenIndex.has(it.id)));
+
+  // 2. Si faltan para completar `count`, rellenar con las que salieron hace más rondas (más antiguas primero)
+  const seenOldestFirst = items
+    .filter((it) => seenIndex.has(it.id))
+    .sort((a, b) => (seenIndex.get(a.id) ?? 0) - (seenIndex.get(b.id) ?? 0));
+
+  const picked: MediaItem[] = [];
+  const deferredUnseen: MediaItem[] = [];
+  const deferredSeen: MediaItem[] = [];
+  const usedCovers = new Set<string>();
+
+  const takeUniqueCovers = (pool: MediaItem[], deferredBucket: MediaItem[]) => {
+    for (const item of pool) {
+      if (picked.length >= count) break;
+      if (!item.coverImage || !usedCovers.has(item.coverImage)) {
+        picked.push(item);
+        if (item.coverImage) usedCovers.add(item.coverImage);
+      } else {
+        deferredBucket.push(item);
+      }
+    }
+  };
+
+  // Primero no vistas con portadas distintas
+  takeUniqueCovers(unseen, deferredUnseen);
+  // Si aún faltan huecos, usar el resto de no vistas antes de repetir alguna ya vista
+  for (const item of deferredUnseen) {
+    if (picked.length >= count) break;
+    picked.push(item);
+  }
+  // Solo si ya no quedan suficientes no vistas, completar con las vistas hace más tiempo
+  if (picked.length < count) {
+    takeUniqueCovers(seenOldestFirst, deferredSeen);
+  }
+  for (const item of deferredSeen) {
     if (picked.length >= count) break;
     picked.push(item);
   }
 
   return picked;
+}
+
+/**
+ * Calcula el siguiente estado de `seenCycleIds` al rotar una estantería:
+ * - Si no hay más obras elegibles que `count`, devuelve `rotated: false` (evita barajar en falso las mismas tarjetas).
+ * - Si aún quedan obras sin ver en la vuelta actual, añade las actuales a `seenCycleIds`.
+ * - Si ya se mostraron todas, inicia una vuelta nueva conservando solo las actuales como vistas para no repetir la última ronda.
+ */
+export function advanceShelfCycle(
+  prevSeenIds: string[],
+  currentVisibleIds: string[],
+  eligibleIds: string[],
+  count: number
+): {
+  nextSeenIds: string[];
+  rotated: boolean;
+  cycleRestarted: boolean;
+  remainingUnseenAfter: number;
+} {
+  if (eligibleIds.length <= count) {
+    return {
+      nextSeenIds: prevSeenIds.filter((id) => eligibleIds.includes(id)),
+      rotated: false,
+      cycleRestarted: false,
+      remainingUnseenAfter: 0,
+    };
+  }
+
+  const eligibleSet = new Set(eligibleIds);
+  const mergedSet = new Set<string>();
+  const merged: string[] = [];
+
+  for (const id of [...prevSeenIds, ...currentVisibleIds]) {
+    if (eligibleSet.has(id) && !mergedSet.has(id)) {
+      mergedSet.add(id);
+      merged.push(id);
+    }
+  }
+
+  const unseenCount = eligibleIds.filter((id) => !mergedSet.has(id)).length;
+  if (unseenCount > 0) {
+    return {
+      nextSeenIds: merged,
+      rotated: true,
+      cycleRestarted: false,
+      remainingUnseenAfter: unseenCount,
+    };
+  }
+
+  // Se completó la vuelta entera: empezamos una nueva recordando únicamente las que estaban en pantalla ahora mismo
+  const freshSeen = currentVisibleIds.filter((id) => eligibleSet.has(id));
+  const freshSet = new Set(freshSeen);
+  return {
+    nextSeenIds: freshSeen,
+    rotated: true,
+    cycleRestarted: true,
+    remainingUnseenAfter: eligibleIds.filter((id) => !freshSet.has(id)).length,
+  };
 }
 
 export function isAllowedByMovieAge(item: MediaItem, profile: TasteProfile): boolean {

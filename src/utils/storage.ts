@@ -151,6 +151,7 @@ export function saveDeletedIds(deletedIds: Record<string, string>): void {
 export interface DiscoveryRotationState {
   slot: number;
   lastActivityAt: number;
+  seenByShelf: Record<string, string[]>;
 }
 
 export function loadRotationState(): DiscoveryRotationState {
@@ -158,14 +159,22 @@ export function loadRotationState(): DiscoveryRotationState {
   const defaultSlot = Math.floor(now / (2 * 60 * 60 * 1000));
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.ROTATION);
-    if (!raw) return { slot: defaultSlot, lastActivityAt: now };
+    if (!raw) return { slot: defaultSlot, lastActivityAt: now, seenByShelf: {} };
     const parsed = JSON.parse(raw) as Partial<DiscoveryRotationState>;
     if (typeof parsed.slot === 'number' && typeof parsed.lastActivityAt === 'number') {
-      return { slot: parsed.slot, lastActivityAt: parsed.lastActivityAt };
+      const seenByShelf: Record<string, string[]> = {};
+      if (parsed.seenByShelf && typeof parsed.seenByShelf === 'object' && !Array.isArray(parsed.seenByShelf)) {
+        for (const [k, v] of Object.entries(parsed.seenByShelf)) {
+          if (Array.isArray(v)) {
+            seenByShelf[k] = v.filter((id): id is string => typeof id === 'string');
+          }
+        }
+      }
+      return { slot: parsed.slot, lastActivityAt: parsed.lastActivityAt, seenByShelf };
     }
-    return { slot: defaultSlot, lastActivityAt: now };
+    return { slot: defaultSlot, lastActivityAt: now, seenByShelf: {} };
   } catch {
-    return { slot: defaultSlot, lastActivityAt: now };
+    return { slot: defaultSlot, lastActivityAt: now, seenByShelf: {} };
   }
 }
 

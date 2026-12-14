@@ -43,6 +43,7 @@ import {
 } from './utils/cloudSync';
 import { normalizeTitleKey } from './utils/importer';
 import {
+  advanceShelfCycle,
   applyLibraryFilters,
   getTonightRecommendations,
   pickSurpriseRecommendation,
@@ -98,6 +99,14 @@ export function App() {
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => loadBannerDismissed());
   const [confirmClearView, setConfirmClearView] = useState<MediaType | null>(null);
 
+  const shelvesRef = useRef<{
+    home: { visibleIds: string[]; eligibleIds: string[]; count: number };
+    library: { key: MediaType; visibleIds: string[]; eligibleIds: string[]; count: number } | null;
+  }>({
+    home: { visibleIds: [], eligibleIds: [], count: 6 },
+    library: null,
+  });
+
   // Persistir y rotar automáticamente cada 2 horas si no se marca ninguna sugerencia
   useEffect(() => {
     saveRotationState(rotationState);
@@ -110,7 +119,35 @@ export function App() {
         const elapsed = now - prev.lastActivityAt;
         if (elapsed < ROTATION_INTERVAL_MS) return prev;
         const steps = Math.max(1, Math.floor(elapsed / ROTATION_INTERVAL_MS));
-        return { slot: prev.slot + steps, lastActivityAt: now };
+        const nextSeenByShelf = { ...prev.seenByShelf };
+
+        const homeInfo = shelvesRef.current.home;
+        if (homeInfo.eligibleIds.length > homeInfo.count && homeInfo.visibleIds.length > 0) {
+          const res = advanceShelfCycle(
+            prev.seenByShelf.home || [],
+            homeInfo.visibleIds,
+            homeInfo.eligibleIds,
+            homeInfo.count
+          );
+          if (res.rotated) nextSeenByShelf.home = res.nextSeenIds;
+        }
+
+        const libInfo = shelvesRef.current.library;
+        if (libInfo && libInfo.eligibleIds.length > libInfo.count && libInfo.visibleIds.length > 0) {
+          const res = advanceShelfCycle(
+            prev.seenByShelf[libInfo.key] || [],
+            libInfo.visibleIds,
+            libInfo.eligibleIds,
+            libInfo.count
+          );
+          if (res.rotated) nextSeenByShelf[libInfo.key] = res.nextSeenIds;
+        }
+
+        return {
+          slot: prev.slot + steps,
+          lastActivityAt: now,
+          seenByShelf: nextSeenByShelf,
+        };
       });
     };
 
@@ -453,37 +490,113 @@ export function App() {
     [items]
   );
 
-  const unknownShowcase = useMemo(() => {
-    const eligible = getTonightRecommendations(
-      recommendationPool.filter(
-        (i) => (i.type === 'movie' || i.type === 'series') && i.status === 'sin_registrar'
-      ),
-      tasteProfile,
-      'cualquiera',
-      'cualquiera',
-      'all'
-    ).map((r) => r.item);
-    return selectDiverseRotatedItems(eligible, 6, rotationState.slot);
-  }, [recommendationPool, tasteProfile, rotationState.slot]);
+  const unknownEligible = useMemo(
+    () =>
+      getTonightRecommendations(
+        recommendationPool.filter(
+          (i) => (i.type === 'movie' || i.type === 'series') && i.status === 'sin_registrar'
+        ),
+        tasteProfile,
+        'cualquiera',
+        'cualquiera',
+        'all'
+      ).map((r) => r.item),
+    [recommendationPool, tasteProfile]
+  );
 
-  const discoveryForActiveView = useMemo(() => {
+  const unknownShowcase = useMemo(
+    () =>
+      selectDiverseRotatedItems(
+        unknownEligible,
+        6,
+        rotationState.slot,
+        rotationState.seenByShelf.home || []
+      ),
+    [unknownEligible, rotationState.slot, rotationState.seenByShelf.home]
+  );
+
+  const discoveryEligibleForActiveView = useMemo(() => {
     if (activeView === 'home') return [];
-    const eligible = getTonightRecommendations(
+    return getTonightRecommendations(
       discoveryCandidates.filter((i) => i.type === activeView),
       tasteProfile,
       'cualquiera',
       'cualquiera',
       activeView
     ).map((r) => r.item);
-    return selectDiverseRotatedItems(eligible, 8, rotationState.slot);
-  }, [activeView, discoveryCandidates, tasteProfile, rotationState.slot]);
+  }, [activeView, discoveryCandidates, tasteProfile]);
 
-  const handleRotateDiscoveryNow = () => {
+  const discoveryForActiveView = useMemo(() => {
+    if (activeView === 'home') return [];
+    return selectDiverseRotatedItems(
+      discoveryEligibleForActiveView,
+      8,
+      rotationState.slot,
+      rotationState.seenByShelf[activeView] || []
+    );
+  }, [activeView, discoveryEligibleForActiveView, rotationState.slot, rotationState.seenByShelf]);
+
+  shelvesRef.current = {
+    home: {
+      visibleIds: unknownShowcase.map((i) => i.id),
+      eligibleIds: unknownEligible.map((i) => i.id),
+      count: 6,
+    },
+    library:
+      activeView !== 'home'
+        ? {
+            key: activeView,
+            visibleIds: discoveryForActiveView.map((i) => i.id),
+            eligibleIds: discoveryEligibleForActiveView.map((i) => i.id),
+            count: 8,
+          }
+        : null,
+  };
+
+  const handleRotateDiscoveryNow = (shelfKey: 'home' | MediaType) => {
+    const isHome = shelfKey === 'home';
+    const visibleIds = isHome
+      ? unknownShowcase.map((i) => i.id)
+      : discoveryForActiveView.map((i) => i.id);
+    const eligibleIds = isHome
+      ? unknownEligible.map((i) => i.id)
+      : discoveryEligibleForActiveView.map((i) => i.id);
+    const count = isHome ? 6 : 8;
+
+    const result = advanceShelfCycle(
+      rotationState.seenByShelf[shelfKey] || [],
+      visibleIds,
+      eligibleIds,
+      count
+    );
+
+    if (!result.rotated) {
+      notify(
+        `Ya estás viendo todas las sugerencias disponibles aquí (${eligibleIds.length}).`
+      );
+      return;
+    }
+
     setRotationState((prev) => ({
       slot: prev.slot + 1,
       lastActivityAt: Date.now(),
+      seenByShelf: {
+        ...prev.seenByShelf,
+        [shelfKey]: result.nextSeenIds,
+      },
     }));
-    notify('Mostrando un nuevo grupo de sugerencias');
+
+    if (result.cycleRestarted) {
+      notify('Nueva vuelta del catálogo: mostrando otras sugerencias');
+    } else {
+      const incomingCount = Math.min(count, result.remainingUnseenAfter);
+      const leftAfter = Math.max(0, result.remainingUnseenAfter - incomingCount);
+      notify(
+        leftAfter > 0
+          ? `Mostrando ${incomingCount} obras nuevas (quedan ${leftAfter} más en esta vuelta)`
+          : `Mostrando las últimas ${incomingCount} obras nuevas de esta vuelta`
+      );
+    }
   };
 
   // Acciones CRUD y registro en 1 toque (también promueve sugerencias de descubrimiento a tu biblioteca real)
@@ -968,7 +1081,8 @@ export function App() {
                   <div className="section-header">
                     <div>
                       <p className="section-kicker">
-                        Cine FilmAffinity (últimos 30 años) · Series IMDb · Rota automáticamente cada 2 h
+                        Cine FilmAffinity (últimos 30 años) · Series IMDb · {unknownEligible.length} obras en el
+                        radar · Rota cada 2 h
                       </p>
                       <h2 id="heading-radar" className="section-title">
                         ¿Ya conoces estas obras? Regístralas en un toque
@@ -983,8 +1097,8 @@ export function App() {
                         type="button"
                         id="btn-rotate-radar-now"
                         className="btn btn-sm"
-                        onClick={handleRotateDiscoveryNow}
-                        title="Cambiar ahora a otro grupo de 6 obras"
+                        onClick={() => handleRotateDiscoveryNow('home')}
+                        title="Cambiar ahora a otro grupo de 6 obras nuevas"
                       >
                         <RefreshCw size={14} />
                         <span>Rotar ahora</span>
@@ -1279,7 +1393,7 @@ export function App() {
                 <div className="section-header">
                   <div>
                     <p className="section-kicker">
-                      Motor de descubrimiento · Excluye tus títulos · Rota automáticamente cada 2 h
+                      Motor de descubrimiento · {discoveryEligibleForActiveView.length} obras disponibles · Rota cada 2 h
                     </p>
                     <h2 id="heading-library-discover" className="section-title">
                       Sugerencias para descubrir en {MEDIA_TYPE_META[activeView].plural.toLowerCase()}
@@ -1292,8 +1406,8 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={handleRotateDiscoveryNow}
-                    title="Ver otro grupo de sugerencias ahora"
+                    onClick={() => handleRotateDiscoveryNow(activeView)}
+                    title="Ver otro grupo de sugerencias nuevas ahora"
                   >
                     <RefreshCw size={14} />
                     <span>Rotar ahora</span>
