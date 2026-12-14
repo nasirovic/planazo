@@ -73,6 +73,8 @@ export interface MediaItem {
   notes?: string;
   dateAdded: string; // ISO date
   dateCompleted?: string;
+  /** Marca temporal ISO de la última modificación para sincronización multidispositivo */
+  updatedAt?: string;
   movieProgress?: MovieProgress;
   seriesProgress?: SeriesProgress;
   gameProgress?: GameProgress;
@@ -81,6 +83,27 @@ export interface MediaItem {
   isSample?: boolean;
   /** Sugerencia del motor de descubrimiento aún no añadida a las bibliotecas del usuario */
   isDiscovery?: boolean;
+}
+
+export interface SyncConfig {
+  token: string;
+  gistId: string;
+  username?: string;
+  deviceId: string;
+  autoSync: boolean;
+  lastSyncedAt?: string;
+}
+
+export type SyncStatus = 'disconnected' | 'synced' | 'syncing' | 'pending' | 'error';
+
+export interface CloudSyncPayload {
+  app: 'Planazo';
+  version: 2;
+  updatedAt: string;
+  deviceId: string;
+  items: MediaItem[];
+  tasteProfile: TasteProfile;
+  deletedIds: Record<string, string>;
 }
 
 export interface TasteProfile {

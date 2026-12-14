@@ -1619,3 +1619,45 @@ img {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================================
+   SINCRONIZACIÓN EN LA NUBE (INDICADOR DE ESTADO)
+   ========================================================================= */
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.sync-dot.synced {
+  background: var(--success);
+  box-shadow: 0 0 8px rgba(54, 194, 128, 0.65);
+}
+
+.sync-dot.syncing,
+.sync-dot.pending {
+  background: var(--gold);
+  box-shadow: 0 0 8px rgba(227, 179, 65, 0.55);
+}
+
+.sync-dot.error {
+  background: var(--crimson);
+  box-shadow: 0 0 8px rgba(217, 30, 42, 0.7);
+}
+
+@keyframes planazo-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-icon {
+  animation: planazo-spin 0.9s linear infinite;
+}

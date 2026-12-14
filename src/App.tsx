@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Film,
@@ -17,20 +17,29 @@ import { ImportExportModal } from './components/ImportExportModal';
 import { ItemFormModal } from './components/ItemFormModal';
 import { MediaCard } from './components/MediaCard';
 import { Navbar } from './components/Navbar';
+import { SyncModal } from './components/SyncModal';
 import { TasteProfileModal } from './components/TasteProfileModal';
 import { DISCOVERY_CATALOG } from './data/discoveryCatalog';
 import { MEDIA_TYPE_META, SAMPLE_CATALOG } from './data/sampleCatalog';
 import type {
   ActiveView,
+  CloudSyncPayload,
   FilterState,
   ImportSummary,
   MediaItem,
   MediaStatus,
   MediaType,
   MoodId,
+  SyncConfig,
+  SyncStatus,
   TasteProfile,
   TimeWindowId,
 } from './types/media';
+import {
+  connectWithPairingCode,
+  connectWithToken,
+  syncBidirectional,
+} from './utils/cloudSync';
 import { normalizeTitleKey } from './utils/importer';
 import {
   applyLibraryFilters,
@@ -39,11 +48,16 @@ import {
 } from './utils/recommendations';
 import {
   DEFAULT_TASTE_PROFILE,
+  getOrCreateDeviceId,
   loadBannerDismissed,
+  loadDeletedIds,
   loadStoredItems,
+  loadSyncConfig,
   loadTasteProfile,
   saveBannerDismissed,
+  saveDeletedIds,
   saveStoredItems,
+  saveSyncConfig,
   saveTasteProfile,
 } from './utils/storage';
 
@@ -66,6 +80,13 @@ export function App() {
     return stored !== null ? stored : SAMPLE_CATALOG;
   });
   const [tasteProfile, setTasteProfile] = useState<TasteProfile>(() => loadTasteProfile());
+  const [deletedIds, setDeletedIds] = useState<Record<string, string>>(() => loadDeletedIds());
+  const [syncConfig, setSyncConfig] = useState<SyncConfig | null>(() => loadSyncConfig());
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    loadSyncConfig() ? 'synced' : 'disconnected'
+  );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [localDirtyVersion, setLocalDirtyVersion] = useState(0);
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => loadBannerDismissed());
   const [confirmClearView, setConfirmClearView] = useState<MediaType | null>(null);
@@ -87,6 +108,26 @@ export function App() {
   const [editingItem, setEditingItem] = useState<MediaItem | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [tasteOpen, setTasteOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+
+  // Refs para sincronización segura sin bucles ni cierres obsoletos
+  const itemsRef = useRef(items);
+  const tasteRef = useRef(tasteProfile);
+  const deletedIdsRef = useRef(deletedIds);
+  const syncConfigRef = useRef(syncConfig);
+  const isSyncingRef = useRef(false);
+  const lastSyncAttemptRef = useRef(0);
+  const lastLocalChangeAtRef = useRef<string>(new Date().toISOString());
+
+  itemsRef.current = items;
+  tasteRef.current = tasteProfile;
+  deletedIdsRef.current = deletedIds;
+  syncConfigRef.current = syncConfig;
+
+  const markLocalDirty = useCallback(() => {
+    lastLocalChangeAtRef.current = new Date().toISOString();
+    setLocalDirtyVersion((v) => v + 1);
+  }, []);
 
   // Toast
   const [toast, setToast] = useState<string | null>(null);
@@ -110,6 +151,112 @@ export function App() {
     saveTasteProfile(tasteProfile);
   }, [tasteProfile]);
 
+  useEffect(() => {
+    saveDeletedIds(deletedIds);
+  }, [deletedIds]);
+
+  useEffect(() => {
+    saveSyncConfig(syncConfig);
+  }, [syncConfig]);
+
+  const buildLocalSyncPayload = useCallback((): CloudSyncPayload => {
+    return {
+      app: 'Planazo',
+      version: 2,
+      updatedAt: lastLocalChangeAtRef.current,
+      deviceId: syncConfigRef.current?.deviceId || getOrCreateDeviceId(),
+      items: itemsRef.current,
+      tasteProfile: tasteRef.current,
+      deletedIds: deletedIdsRef.current,
+    };
+  }, []);
+
+  const applyMergedPayload = useCallback((merged: CloudSyncPayload) => {
+    setItems(merged.items);
+    setTasteProfile(merged.tasteProfile);
+    setDeletedIds(merged.deletedIds || {});
+  }, []);
+
+  const runCloudSync = useCallback(
+    async (opts?: { silent?: boolean; force?: boolean }) => {
+      const cfg = syncConfigRef.current;
+      if (!cfg) return;
+      if (isSyncingRef.current) return;
+      if (!opts?.force && Date.now() - lastSyncAttemptRef.current < 12000) return;
+
+      isSyncingRef.current = true;
+      lastSyncAttemptRef.current = Date.now();
+      setSyncStatus('syncing');
+      setSyncError(null);
+
+      try {
+        const result = await syncBidirectional(cfg, buildLocalSyncPayload());
+        if (result.localChanged) {
+          applyMergedPayload(result.merged);
+        }
+        setSyncConfig((prev) => (prev ? { ...prev, lastSyncedAt: result.syncedAt } : null));
+        setSyncStatus('synced');
+        if (!opts?.silent) {
+          if (result.localChanged && result.pushed) {
+            notify('Sincronizado: cambios fusionados con la nube');
+          } else if (result.localChanged) {
+            notify('Bibliotecas actualizadas desde tu nube privada');
+          } else if (result.pushed) {
+            notify('Cambios subidos a tu nube privada');
+          } else {
+            notify('Todo está ya al día entre tus dispositivos');
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error de sincronización con GitHub.';
+        setSyncError(msg);
+        setSyncStatus('error');
+        if (!opts?.silent) {
+          notify(msg);
+        }
+        throw err;
+      } finally {
+        isSyncingRef.current = false;
+      }
+    },
+    [applyMergedPayload, buildLocalSyncPayload, notify]
+  );
+
+  // Sincronización automática al abrir la app, al volver a la pestaña o al recuperar conexión
+  useEffect(() => {
+    if (!syncConfig) return;
+    void runCloudSync({ silent: true, force: true }).catch(() => {});
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && syncConfigRef.current?.autoSync) {
+        void runCloudSync({ silent: true }).catch(() => {});
+      }
+    };
+    const onOnline = () => {
+      if (syncConfigRef.current?.autoSync) {
+        void runCloudSync({ silent: true, force: true }).catch(() => {});
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [syncConfig?.gistId, runCloudSync]);
+
+  // Subida automática con debounce (2,2 s) cuando haces cambios locales
+  useEffect(() => {
+    if (localDirtyVersion === 0) return;
+    if (!syncConfig || !syncConfig.autoSync) return;
+    setSyncStatus('pending');
+    const timer = window.setTimeout(() => {
+      void runCloudSync({ silent: true, force: true }).catch(() => {});
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [localDirtyVersion, syncConfig?.gistId, syncConfig?.autoSync, runCloudSync]);
+
   // Cerrar modales con Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -118,6 +265,7 @@ export function App() {
         setFormOpen(false);
         setImportOpen(false);
         setTasteOpen(false);
+        setSyncOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -300,13 +448,26 @@ export function App() {
   }, [activeView, discoveryCandidates, tasteProfile]);
 
   // Acciones CRUD y registro en 1 toque (también promueve sugerencias de descubrimiento a tu biblioteca real)
+  const recordDeletions = useCallback((ids: string[], iso: string) => {
+    if (ids.length === 0) return;
+    setDeletedIds((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => {
+        next[id] = iso;
+      });
+      return next;
+    });
+  }, []);
+
   const handleQuickAction = (item: MediaItem, action: 'seen' | 'liked' | 'save' | 'dismiss') => {
-    const today = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const today = nowIso.slice(0, 10);
     const applyPatch = (base: MediaItem): MediaItem => {
       const cleaned: MediaItem = {
         ...base,
         isSample: false,
         isDiscovery: false,
+        updatedAt: nowIso,
       };
       if (action === 'dismiss') {
         return {
@@ -347,6 +508,7 @@ export function App() {
         setSelectedId(promotedId);
       }
     }
+    markLocalDirty();
 
     if (action === 'dismiss') {
       notify(`Descartada (no volverá a sugerirse): ${item.title}`);
@@ -366,17 +528,19 @@ export function App() {
   };
 
   const handleUpdateItem = (updated: MediaItem) => {
+    const nowIso = new Date().toISOString();
+    const stamped: MediaItem = { ...updated, updatedAt: nowIso };
     const exists = items.some((it) => it.id === updated.id);
     if (exists) {
-      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? stamped : it)));
     } else {
       const promotedId = `lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const promoted: MediaItem = {
-        ...updated,
+        ...stamped,
         id: promotedId,
         isSample: false,
         isDiscovery: false,
-        dateAdded: new Date().toISOString().slice(0, 10),
+        dateAdded: nowIso.slice(0, 10),
       };
       setItems((prev) => [promoted, ...prev]);
       if (selectedId === updated.id) {
@@ -384,22 +548,29 @@ export function App() {
       }
       notify(`Añadido a tu biblioteca: ${promoted.title}`);
     }
+    markLocalDirty();
   };
 
   const handleSaveForm = (saved: MediaItem, isEdit: boolean) => {
+    const nowIso = new Date().toISOString();
+    const stamped: MediaItem = { ...saved, updatedAt: nowIso };
     if (isEdit) {
-      setItems((prev) => prev.map((it) => (it.id === saved.id ? saved : it)));
+      setItems((prev) => prev.map((it) => (it.id === saved.id ? stamped : it)));
       notify(`Actualizado: ${saved.title}`);
     } else {
-      setItems((prev) => [saved, ...prev]);
+      setItems((prev) => [stamped, ...prev]);
       notify(`Añadido a ${MEDIA_TYPE_META[saved.type].plural}: ${saved.title}`);
     }
     setEditingItem(null);
+    markLocalDirty();
   };
 
   const handleDeleteItem = (item: MediaItem) => {
+    const nowIso = new Date().toISOString();
     setItems((prev) => prev.filter((it) => it.id !== item.id));
+    recordDeletions([item.id], nowIso);
     setSelectedId(null);
+    markLocalDirty();
     notify(`Eliminado: ${item.title}`);
   };
 
@@ -408,7 +579,16 @@ export function App() {
     summary: ImportSummary,
     removedSamples: number
   ) => {
-    setItems(updatedItems);
+    const nowIso = new Date().toISOString();
+    const nextIds = new Set(updatedItems.map((it) => it.id));
+    const removedIds = items.filter((it) => !nextIds.has(it.id)).map((it) => it.id);
+    const stamped = updatedItems.map((it) => ({
+      ...it,
+      updatedAt: it.updatedAt || nowIso,
+    }));
+    setItems(stamped);
+    recordDeletions(removedIds, nowIso);
+    markLocalDirty();
     const parts = [`${summary.added} nuevos`];
     if (summary.merged > 0) parts.push(`${summary.merged} fusionados sin duplicar`);
     if (removedSamples > 0) parts.push(`${removedSamples} ejemplos reemplazados`);
@@ -416,22 +596,30 @@ export function App() {
   };
 
   const handleClearLibrary = (type: MediaType) => {
-    const removedCount = items.filter((i) => i.type === type).length;
-    if (removedCount === 0) return;
+    const removedIds = items.filter((i) => i.type === type).map((i) => i.id);
+    if (removedIds.length === 0) return;
+    const nowIso = new Date().toISOString();
     setItems((prev) => prev.filter((i) => i.type !== type));
+    recordDeletions(removedIds, nowIso);
     setConfirmClearView(null);
+    markLocalDirty();
     notify(
-      `Biblioteca de ${MEDIA_TYPE_META[type].plural} vaciada (${removedCount} eliminados; el resto sigue intacto)`
+      `Biblioteca de ${MEDIA_TYPE_META[type].plural} vaciada (${removedIds.length} eliminados; el resto sigue intacto)`
     );
   };
 
   const handleClearSamples = () => {
+    const nowIso = new Date().toISOString();
+    const removedIds = items.filter((i) => i.isSample).map((i) => i.id);
     const kept = items.filter((i) => !i.isSample);
     setItems(kept);
+    recordDeletions(removedIds, nowIso);
+    markLocalDirty();
     notify('Ejemplos retirados (el recomendador sigue activo con sugerencias editoriales)');
   };
 
   const handleRestoreSamples = () => {
+    const nowIso = new Date().toISOString();
     setItems((prev) => {
       const existingIds = new Set(prev.map((i) => i.id));
       const existingKeys = new Set<string>();
@@ -443,17 +631,21 @@ export function App() {
         const k1 = `${s.type}::${normalizeTitleKey(s.title)}`;
         const k2 = s.originalTitle ? `${s.type}::${normalizeTitleKey(s.originalTitle)}` : null;
         return !existingIds.has(s.id) && !existingKeys.has(k1) && (!k2 || !existingKeys.has(k2));
-      });
+      }).map((s) => ({ ...s, updatedAt: nowIso }));
       return [...prev, ...toAdd];
     });
     setBannerDismissed(false);
     saveBannerDismissed(false);
+    markLocalDirty();
     notify('Catálogo de ejemplo restaurado sin duplicar tus títulos');
   };
 
   const handleResetAll = () => {
-    setItems(SAMPLE_CATALOG);
+    const nowIso = new Date().toISOString();
+    const removedIds = items.map((i) => i.id);
+    setItems(SAMPLE_CATALOG.map((s) => ({ ...s, updatedAt: nowIso })));
     setTasteProfile(DEFAULT_TASTE_PROFILE);
+    recordDeletions(removedIds, nowIso);
     setBannerDismissed(false);
     saveBannerDismissed(false);
     setFilters(INITIAL_FILTERS);
@@ -462,7 +654,61 @@ export function App() {
     setHeroType('all');
     setSurpriseItemId(null);
     setAltIndex(0);
+    markLocalDirty();
     notify('Planazo restablecido al catálogo de ejemplo inicial');
+  };
+
+  // Manejadores de sincronización en la nube (GitHub Gist privado)
+  const handleConnectToken = async (token: string) => {
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const { config, merged, createdNew } = await connectWithToken(token, buildLocalSyncPayload());
+      applyMergedPayload(merged);
+      setSyncConfig(config);
+      setSyncStatus('synced');
+      lastSyncAttemptRef.current = Date.now();
+      notify(
+        createdNew
+          ? 'Nube privada creada en GitHub Gist · Tus listas ya están sincronizadas'
+          : 'Conectado a tu nube privada · Bibliotecas sincronizadas'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo conectar con GitHub.';
+      setSyncError(msg);
+      setSyncStatus('error');
+      throw err;
+    }
+  };
+
+  const handleConnectPairingCode = async (code: string) => {
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const { config, merged } = await connectWithPairingCode(code, buildLocalSyncPayload());
+      applyMergedPayload(merged);
+      setSyncConfig(config);
+      setSyncStatus('synced');
+      lastSyncAttemptRef.current = Date.now();
+      notify('Dispositivo conectado · Tus bibliotecas se han descargado y quedan sincronizadas');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo emparejar con ese código.';
+      setSyncError(msg);
+      setSyncStatus('error');
+      throw err;
+    }
+  };
+
+  const handleToggleAutoSync = (enabled: boolean) => {
+    setSyncConfig((prev) => (prev ? { ...prev, autoSync: enabled } : null));
+    notify(enabled ? 'Sincronización automática activada' : 'Sincronización automática en pausa');
+  };
+
+  const handleDisconnectSync = () => {
+    setSyncConfig(null);
+    setSyncStatus('disconnected');
+    setSyncError(null);
+    notify('Dispositivo desconectado de la nube (tus datos locales se conservan)');
   };
 
   const handleSurpriseFromFilters = () => {
@@ -536,6 +782,8 @@ export function App() {
         activeView={activeView}
         onSelectView={handleSelectView}
         counts={counts}
+        syncStatus={syncStatus}
+        onOpenSync={() => setSyncOpen(true)}
         onOpenAdd={() => {
           setEditingItem(null);
           setFormOpen(true);
@@ -1060,12 +1308,29 @@ export function App() {
         onClose={() => setTasteOpen(false)}
         onSave={(next) => {
           setTasteProfile(next);
+          markLocalDirty();
           notify('Perfil de gustos actualizado');
         }}
         onClearSamples={handleClearSamples}
         onRestoreSamples={handleRestoreSamples}
         onClearLibrary={handleClearLibrary}
         onResetAll={handleResetAll}
+      />
+
+      <SyncModal
+        isOpen={syncOpen}
+        config={syncConfig}
+        status={syncStatus}
+        errorMessage={syncError}
+        counts={counts}
+        onClose={() => setSyncOpen(false)}
+        onConnectToken={handleConnectToken}
+        onConnectPairingCode={handleConnectPairingCode}
+        onSyncNow={async () => {
+          await runCloudSync({ silent: false, force: true });
+        }}
+        onToggleAutoSync={handleToggleAutoSync}
+        onDisconnect={handleDisconnectSync}
       />
 
       {toast && (

@@ -1,9 +1,12 @@
-import type { MediaItem, TasteProfile } from '../types/media';
+import type { MediaItem, SyncConfig, TasteProfile } from '../types/media';
 
 const STORAGE_KEYS = {
   ITEMS: 'planazo_items_v1',
   TASTE: 'planazo_taste_v1',
   BANNER_DISMISSED: 'planazo_sample_banner_dismissed_v1',
+  SYNC_CONFIG: 'planazo_sync_config_v1',
+  DELETED_IDS: 'planazo_deleted_ids_v1',
+  DEVICE_ID: 'planazo_device_id_v1',
 };
 
 export const DEFAULT_TASTE_PROFILE: TasteProfile = {
@@ -74,6 +77,71 @@ export function loadBannerDismissed(): boolean {
 export function saveBannerDismissed(dismissed: boolean): void {
   try {
     localStorage.setItem(STORAGE_KEYS.BANNER_DISMISSED, dismissed ? '1' : '0');
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.DEVICE_ID);
+    if (existing) return existing;
+    const created = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(STORAGE_KEYS.DEVICE_ID, created);
+    return created;
+  } catch {
+    return `dev-${Date.now().toString(36)}`;
+  }
+}
+
+export function loadSyncConfig(): SyncConfig | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.SYNC_CONFIG);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SyncConfig>;
+    if (!parsed || typeof parsed.token !== 'string' || typeof parsed.gistId !== 'string') {
+      return null;
+    }
+    return {
+      token: parsed.token,
+      gistId: parsed.gistId,
+      username: parsed.username,
+      deviceId: parsed.deviceId || getOrCreateDeviceId(),
+      autoSync: parsed.autoSync ?? true,
+      lastSyncedAt: parsed.lastSyncedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSyncConfig(config: SyncConfig | null): void {
+  try {
+    if (!config) {
+      localStorage.removeItem(STORAGE_KEYS.SYNC_CONFIG);
+    } else {
+      localStorage.setItem(STORAGE_KEYS.SYNC_CONFIG, JSON.stringify(config));
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function loadDeletedIds(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.DELETED_IDS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveDeletedIds(deletedIds: Record<string, string>): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(deletedIds));
   } catch {
     // Ignore storage error
   }
