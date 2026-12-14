@@ -1,0 +1,224 @@
+import { useEffect, useState } from 'react';
+import { RotateCcw, Trash2, X } from 'lucide-react';
+import type { TasteProfile } from '../types/media';
+
+interface TasteProfileModalProps {
+  isOpen: boolean;
+  profile: TasteProfile;
+  sampleCount: number;
+  onClose: () => void;
+  onSave: (profile: TasteProfile) => void;
+  onClearSamples: () => void;
+  onRestoreSamples: () => void;
+  onResetAll: () => void;
+}
+
+export function TasteProfileModal({
+  isOpen,
+  profile,
+  sampleCount,
+  onClose,
+  onSave,
+  onClearSamples,
+  onRestoreSamples,
+  onResetAll,
+}: TasteProfileModalProps) {
+  const [genresText, setGenresText] = useState('');
+  const [refsText, setRefsText] = useState('');
+  const [valuesCinematography, setValuesCinematography] = useState(true);
+  const [valuesArtDirection, setValuesArtDirection] = useState(true);
+  const [valuesStrongWriting, setValuesStrongWriting] = useState(true);
+  const [preferFA, setPreferFA] = useState(true);
+  const [preferImdb, setPreferImdb] = useState(true);
+  const [customNote, setCustomNote] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setGenresText(profile.favoriteGenres.join(', '));
+    setRefsText(profile.referenceExamples.join(', '));
+    setValuesCinematography(profile.valuesCinematography);
+    setValuesArtDirection(profile.valuesArtDirection);
+    setValuesStrongWriting(profile.valuesStrongWriting);
+    setPreferFA(profile.preferHighFilmAffinityForMovies);
+    setPreferImdb(profile.preferHighImdbForSeries);
+    setCustomNote(profile.customNote);
+  }, [isOpen, profile]);
+
+  if (!isOpen) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSave({
+      favoriteGenres: genresText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      referenceExamples: refsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      valuesCinematography,
+      valuesArtDirection,
+      valuesStrongWriting,
+      preferHighFilmAffinityForMovies: preferFA,
+      preferHighImdbForSeries: preferImdb,
+      customNote: customNote.trim(),
+    });
+    onClose();
+  };
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="taste-modal-title"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="modal-panel narrow">
+        <div className="modal-header">
+          <h2 id="taste-modal-title" className="modal-title">
+            Tu perfil de gustos
+          </h2>
+          <button type="button" className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Cerrar">
+            <X size={18} />
+          </button>
+        </div>
+
+        <form className="modal-body" onSubmit={handleSubmit}>
+          <p style={{ marginTop: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+            Planazo usa este perfil para afinar «Plan de esta noche» y la «Elección sorpresa». Lo que no
+            hayas registrado en tus bibliotecas se trata siempre como <strong>desconocido</strong>, nunca como
+            no visto.
+          </p>
+
+          <div className="form-grid">
+            <div className="form-field full">
+              <label htmlFor="taste-genres">Géneros prioritarios (separados por comas)</label>
+              <input
+                id="taste-genres"
+                className="text-input"
+                value={genresText}
+                onChange={(e) => setGenresText(e.target.value)}
+              />
+            </div>
+
+            <div className="form-field full">
+              <label htmlFor="taste-refs">
+                Ejemplos orientativos de tu gusto (no se asume que sean tus únicas favoritas)
+              </label>
+              <input
+                id="taste-refs"
+                className="text-input"
+                value={refsText}
+                onChange={(e) => setRefsText(e.target.value)}
+              />
+            </div>
+
+            <div className="form-field full" style={{ gap: 10 }}>
+              <label>Criterios de recomendación</label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input type="checkbox" checked={preferFA} onChange={(e) => setPreferFA(e.target.checked)} />
+                <span>Priorizar películas con buena nota verificada en FilmAffinity</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input type="checkbox" checked={preferImdb} onChange={(e) => setPreferImdb(e.target.checked)} />
+                <span>Priorizar series con buena nota verificada en IMDb</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={valuesCinematography}
+                  onChange={(e) => setValuesCinematography(e.target.checked)}
+                />
+                <span>Valorar fotografía e imagen visualmente impactante</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={valuesArtDirection}
+                  onChange={(e) => setValuesArtDirection(e.target.checked)}
+                />
+                <span>Valorar dirección de arte y atmósfera</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={valuesStrongWriting}
+                  onChange={(e) => setValuesStrongWriting(e.target.checked)}
+                />
+                <span>Priorizar tramas y guiones bien escritos</span>
+              </label>
+            </div>
+
+            <div className="form-field full">
+              <label htmlFor="taste-note">Nota personal de estilo</label>
+              <textarea
+                id="taste-note"
+                className="textarea-input"
+                rows={2}
+                value={customNote}
+                onChange={(e) => setCustomNote(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="detail-section">
+            <p className="detail-label">Gestión de datos y catálogo de ejemplo</p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              {sampleCount > 0 ? (
+                <button
+                  type="button"
+                  id="taste-clear-samples-btn"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    onClearSamples();
+                    onClose();
+                  }}
+                >
+                  <Trash2 size={14} />
+                  <span>Quitar los {sampleCount} ejemplos (conservar mis datos)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  id="taste-restore-samples-btn"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    onRestoreSamples();
+                    onClose();
+                  }}
+                >
+                  <RotateCcw size={14} />
+                  <span>Cargar catálogo de ejemplo</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                id="taste-reset-all-btn"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  onResetAll();
+                  onClose();
+                }}
+              >
+                <RotateCcw size={14} />
+                <span>Restablecer todo al inicio</span>
+              </button>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 22, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <button type="button" className="btn btn-ghost" onClick={onClose}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-primary">
+              Guardar preferencias
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

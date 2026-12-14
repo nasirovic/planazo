@@ -1,0 +1,864 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Film,
+  Gamepad2,
+  Headphones,
+  Plus,
+  Trash2,
+  Tv,
+  Upload,
+  X,
+} from 'lucide-react';
+import { DetailModal } from './components/DetailModal';
+import { FilterBar } from './components/FilterBar';
+import { HeroTonight } from './components/HeroTonight';
+import { ImportExportModal } from './components/ImportExportModal';
+import { ItemFormModal } from './components/ItemFormModal';
+import { MediaCard } from './components/MediaCard';
+import { Navbar } from './components/Navbar';
+import { TasteProfileModal } from './components/TasteProfileModal';
+import { MEDIA_TYPE_META, SAMPLE_CATALOG } from './data/sampleCatalog';
+import type {
+  ActiveView,
+  FilterState,
+  ImportSummary,
+  MediaItem,
+  MediaStatus,
+  MediaType,
+  MoodId,
+  TasteProfile,
+  TimeWindowId,
+} from './types/media';
+import {
+  applyLibraryFilters,
+  getTonightRecommendations,
+  pickSurpriseRecommendation,
+} from './utils/recommendations';
+import {
+  DEFAULT_TASTE_PROFILE,
+  loadBannerDismissed,
+  loadStoredItems,
+  loadTasteProfile,
+  saveBannerDismissed,
+  saveStoredItems,
+  saveTasteProfile,
+} from './utils/storage';
+
+const INITIAL_FILTERS: FilterState = {
+  search: '',
+  type: 'all',
+  status: 'all',
+  genre: 'all',
+  duration: 'cualquiera',
+  mood: 'cualquiera',
+  platform: 'all',
+  minRating: 0,
+  sortBy: 'recommended',
+  hideSamples: false,
+};
+
+export function App() {
+  const [items, setItems] = useState<MediaItem[]>(() => {
+    const stored = loadStoredItems();
+    return stored !== null ? stored : SAMPLE_CATALOG;
+  });
+  const [tasteProfile, setTasteProfile] = useState<TasteProfile>(() => loadTasteProfile());
+  const [activeView, setActiveView] = useState<ActiveView>('home');
+  const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => loadBannerDismissed());
+
+  // Estado del selector principal «¿Qué veo, juego o escucho ahora?»
+  const [heroMood, setHeroMood] = useState<MoodId>('cualquiera');
+  const [heroTime, setHeroTime] = useState<TimeWindowId>('cualquiera');
+  const [heroType, setHeroType] = useState<MediaType | 'all'>('all');
+  const [altIndex, setAltIndex] = useState(0);
+  const [surpriseItemId, setSurpriseItemId] = useState<string | null>(null);
+  const [isShuffling, setIsShuffling] = useState(false);
+
+  // Filtros de biblioteca
+  const [filters, setFilters] = useState<FilterState>(INITIAL_FILTERS);
+
+  // Modales
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<MediaItem | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [tasteOpen, setTasteOpen] = useState(false);
+
+  // Toast
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3400);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Persistencia automática en localStorage
+  useEffect(() => {
+    saveStoredItems(items);
+  }, [items]);
+
+  useEffect(() => {
+    saveTasteProfile(tasteProfile);
+  }, [tasteProfile]);
+
+  // Cerrar modales con Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedId(null);
+        setFormOpen(false);
+        setImportOpen(false);
+        setTasteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const counts = useMemo<Record<MediaType, number>>(
+    () => ({
+      movie: items.filter((i) => i.type === 'movie').length,
+      series: items.filter((i) => i.type === 'series').length,
+      game: items.filter((i) => i.type === 'game').length,
+      audiobook: items.filter((i) => i.type === 'audiobook').length,
+    }),
+    [items]
+  );
+
+  const sampleCount = useMemo(() => items.filter((i) => i.isSample).length, [items]);
+  const selectedItem = useMemo(
+    () => (selectedId ? items.find((i) => i.id === selectedId) || null : null),
+    [items, selectedId]
+  );
+
+  // Recomendaciones para «Plan de esta noche»
+  const rankedTonight = useMemo(
+    () => getTonightRecommendations(items, tasteProfile, heroMood, heroTime, heroType),
+    [items, tasteProfile, heroMood, heroTime, heroType]
+  );
+
+  const activeRecommendation = useMemo(() => {
+    if (surpriseItemId) {
+      const found = rankedTonight.find((r) => r.item.id === surpriseItemId);
+      if (found) return found;
+      const anyFound = getTonightRecommendations(items, tasteProfile, heroMood, heroTime, 'all').find(
+        (r) => r.item.id === surpriseItemId
+      );
+      if (anyFound) return anyFound;
+    }
+    if (rankedTonight.length === 0) return null;
+    return rankedTonight[altIndex % rankedTonight.length];
+  }, [rankedTonight, altIndex, surpriseItemId, items, tasteProfile, heroMood, heroTime]);
+
+  const triggerShuffleAnimation = (callback: () => void) => {
+    setIsShuffling(true);
+    window.setTimeout(() => {
+      callback();
+      setIsShuffling(false);
+    }, 170);
+  };
+
+  const handlePlanTonight = () => {
+    triggerShuffleAnimation(() => {
+      setSurpriseItemId(null);
+      setAltIndex(0);
+    });
+    notify('Plan de esta noche recalculado según tu ánimo y tiempo');
+  };
+
+  const handleSurprisePick = () => {
+    const pick = pickSurpriseRecommendation(
+      items,
+      tasteProfile,
+      heroMood,
+      heroTime,
+      heroType,
+      activeRecommendation?.item.id
+    );
+    if (!pick) {
+      notify('No hay opciones pendientes con esos criterios');
+      return;
+    }
+    triggerShuffleAnimation(() => {
+      setSurpriseItemId(pick.item.id);
+    });
+    notify(`Elección sorpresa: ${pick.item.title}`);
+  };
+
+  const handleNextAlternative = () => {
+    triggerShuffleAnimation(() => {
+      setSurpriseItemId(null);
+      setAltIndex((prev) => prev + 1);
+    });
+  };
+
+  // Opciones dinámicas para filtros
+  const viewItemsBase = useMemo(
+    () => (activeView === 'home' ? items : items.filter((i) => i.type === activeView)),
+    [items, activeView]
+  );
+
+  const availableGenres = useMemo(() => {
+    const set = new Set<string>();
+    viewItemsBase.forEach((i) => i.genres.forEach((g) => set.add(g)));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [viewItemsBase]);
+
+  const availablePlatforms = useMemo(() => {
+    const set = new Set<string>();
+    viewItemsBase.forEach((i) => {
+      if (i.platform) set.add(i.platform);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [viewItemsBase]);
+
+  const effectiveFilters: FilterState = useMemo(
+    () => ({
+      ...filters,
+      type: activeView === 'home' ? filters.type : activeView,
+    }),
+    [filters, activeView]
+  );
+
+  const filteredItems = useMemo(
+    () => applyLibraryFilters(items, effectiveFilters, tasteProfile),
+    [items, effectiveFilters, tasteProfile]
+  );
+
+  const startedItems = useMemo(
+    () => items.filter((i) => i.status === 'empezado'),
+    [items]
+  );
+
+  const unknownShowcase = useMemo(
+    () =>
+      getTonightRecommendations(
+        items.filter((i) => (i.type === 'movie' || i.type === 'series') && i.status === 'sin_registrar'),
+        tasteProfile,
+        'cualquiera',
+        'cualquiera',
+        'all'
+      )
+        .slice(0, 6)
+        .map((r) => r.item),
+    [items, tasteProfile]
+  );
+
+  // Acciones CRUD y registro en 1 toque
+  const handleQuickAction = (item: MediaItem, action: 'seen' | 'liked' | 'save') => {
+    const today = new Date().toISOString().slice(0, 10);
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== item.id) return it;
+        if (action === 'seen') {
+          return { ...it, status: 'terminado', dateCompleted: today, isSample: false };
+        }
+        if (action === 'liked') {
+          return {
+            ...it,
+            status: 'terminado',
+            liked: true,
+            personalRating: it.personalRating ?? 8.5,
+            dateCompleted: today,
+            isSample: false,
+          };
+        }
+        return { ...it, status: 'pendiente', isSample: false };
+      })
+    );
+
+    if (action === 'seen') notify(`Marcada como vista: ${item.title}`);
+    if (action === 'liked') notify(`Guardada como vista y favorita: ${item.title}`);
+    if (action === 'save') notify(`Añadida a pendientes: ${item.title}`);
+  };
+
+  const handleUpdateItem = (updated: MediaItem) => {
+    setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+  };
+
+  const handleSaveForm = (saved: MediaItem, isEdit: boolean) => {
+    if (isEdit) {
+      setItems((prev) => prev.map((it) => (it.id === saved.id ? saved : it)));
+      notify(`Actualizado: ${saved.title}`);
+    } else {
+      setItems((prev) => [saved, ...prev]);
+      notify(`Añadido a ${MEDIA_TYPE_META[saved.type].plural}: ${saved.title}`);
+    }
+    setEditingItem(null);
+  };
+
+  const handleDeleteItem = (item: MediaItem) => {
+    setItems((prev) => prev.filter((it) => it.id !== item.id));
+    setSelectedId(null);
+    notify(`Eliminado: ${item.title}`);
+  };
+
+  const handleCommitImport = (
+    updatedItems: MediaItem[],
+    summary: ImportSummary,
+    removedSamples: number
+  ) => {
+    setItems(updatedItems);
+    const parts = [`${summary.added} nuevos`];
+    if (summary.merged > 0) parts.push(`${summary.merged} fusionados sin duplicar`);
+    if (removedSamples > 0) parts.push(`${removedSamples} ejemplos reemplazados`);
+    notify(`Importación lista: ${parts.join(' · ')}`);
+  };
+
+  const handleClearSamples = () => {
+    const kept = items.filter((i) => !i.isSample);
+    setItems(kept);
+    notify('Catálogo de ejemplo retirado (tus títulos personales se conservan)');
+  };
+
+  const handleRestoreSamples = () => {
+    setItems((prev) => {
+      const existingIds = new Set(prev.map((i) => i.id));
+      const toAdd = SAMPLE_CATALOG.filter((s) => !existingIds.has(s.id));
+      return [...prev, ...toAdd];
+    });
+    setBannerDismissed(false);
+    saveBannerDismissed(false);
+    notify('Catálogo de ejemplo restaurado');
+  };
+
+  const handleResetAll = () => {
+    setItems(SAMPLE_CATALOG);
+    setTasteProfile(DEFAULT_TASTE_PROFILE);
+    setBannerDismissed(false);
+    saveBannerDismissed(false);
+    setFilters(INITIAL_FILTERS);
+    setHeroMood('cualquiera');
+    setHeroTime('cualquiera');
+    setHeroType('all');
+    setSurpriseItemId(null);
+    setAltIndex(0);
+    notify('Planazo restablecido al catálogo de ejemplo inicial');
+  };
+
+  const handleSurpriseFromFilters = () => {
+    const candidates = filteredItems.filter((i) => i.status !== 'terminado');
+    const pool = candidates.length > 0 ? candidates : filteredItems;
+    if (pool.length === 0) return;
+    const chosen = pool[Math.floor(Math.random() * Math.min(pool.length, 8))];
+    setSelectedId(chosen.id);
+    notify(`Sorpresa según tus filtros: ${chosen.title}`);
+  };
+
+  const handleSelectView = (view: ActiveView) => {
+    setActiveView(view);
+    setFilters((prev) => ({
+      ...prev,
+      type: view === 'home' ? 'all' : view,
+      genre: 'all',
+      platform: 'all',
+    }));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const libraryTiles: {
+    type: MediaType;
+    label: string;
+    hint: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      type: 'movie',
+      label: 'Películas',
+      hint: 'Referencia FilmAffinity · Cine 4K',
+      icon: <Film size={20} />,
+    },
+    {
+      type: 'series',
+      label: 'Series',
+      hint: 'Referencia IMDb · Progreso T·E',
+      icon: <Tv size={20} />,
+    },
+    {
+      type: 'game',
+      label: 'Videojuegos',
+      hint: 'Avance, horas y lista Keep «Games»',
+      icon: <Gamepad2 size={20} />,
+    },
+    {
+      type: 'audiobook',
+      label: 'Audiolibros',
+      hint: 'Audible y lista Keep «audiolibros»',
+      icon: <Headphones size={20} />,
+    },
+  ];
+
+  const activeTypeForNew: MediaType = activeView === 'home' ? 'movie' : activeView;
+
+  return (
+    <div className="app-shell">
+      <Navbar
+        activeView={activeView}
+        onSelectView={handleSelectView}
+        counts={counts}
+        onOpenAdd={() => {
+          setEditingItem(null);
+          setFormOpen(true);
+        }}
+        onOpenImport={() => setImportOpen(true)}
+        onOpenTaste={() => setTasteOpen(true)}
+      />
+
+      {/* Aviso transparente sobre el contenido de ejemplo */}
+      {sampleCount > 0 && !bannerDismissed && (
+        <div className="sample-banner" role="status">
+          <div className="sample-banner-inner">
+            <div className="sample-banner-copy">
+              <span className="sample-tag">Modo ejemplo</span>
+              <span>
+                Incluye <strong>{sampleCount}</strong> títulos de ejemplo para explorar Planazo. Importa tus
+                listas de Keep, Audible, CSV o Excel o retíralos cuando quieras.
+              </span>
+            </div>
+            <div className="sample-banner-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setImportOpen(true)}
+              >
+                <Upload size={13} />
+                <span>Traer mis listas</span>
+              </button>
+              <button type="button" className="btn btn-sm" onClick={handleClearSamples}>
+                <Trash2 size={13} />
+                <span>Quitar ejemplos</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-sm"
+                aria-label="Ocultar aviso"
+                onClick={() => {
+                  setBannerDismissed(true);
+                  saveBannerDismissed(true);
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PANTALLA PRINCIPAL — INICIO */}
+      {activeView === 'home' ? (
+        <>
+          <HeroTonight
+            mood={heroMood}
+            timeWindow={heroTime}
+            preferredType={heroType}
+            onChangeMood={(m) => {
+              setHeroMood(m);
+              setSurpriseItemId(null);
+              setAltIndex(0);
+            }}
+            onChangeTime={(t) => {
+              setHeroTime(t);
+              setSurpriseItemId(null);
+              setAltIndex(0);
+            }}
+            onChangeType={(tp) => {
+              setHeroType(tp);
+              setSurpriseItemId(null);
+              setAltIndex(0);
+            }}
+            recommendation={activeRecommendation}
+            isSurpriseMode={Boolean(surpriseItemId)}
+            isShuffling={isShuffling}
+            onPlanTonight={handlePlanTonight}
+            onSurprisePick={handleSurprisePick}
+            onNextAlternative={handleNextAlternative}
+            onOpenDetail={(item) => setSelectedId(item.id)}
+            onQuickAction={handleQuickAction}
+          />
+
+          <main className="main-content">
+            <div className="container">
+              {/* Acceso rápido a las 4 bibliotecas separadas */}
+              <div className="library-strip" aria-label="Accesos rápidos a bibliotecas">
+                {libraryTiles.map((tile) => {
+                  const started = items.filter((i) => i.type === tile.type && i.status === 'empezado').length;
+                  return (
+                    <button
+                      key={tile.type}
+                      type="button"
+                      id={`tile-library-${tile.type}`}
+                      className="library-tile"
+                      onClick={() => handleSelectView(tile.type)}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                        <span className="library-tile-icon">{tile.icon}</span>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="library-tile-title">{tile.label}</div>
+                          <div className="library-tile-sub">
+                            {started > 0 ? `${started} en curso · ` : ''}
+                            {tile.hint}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="library-tile-count">{counts[tile.type]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Seguir donde lo dejaste */}
+              {startedItems.length > 0 && (
+                <section className="section-block" aria-labelledby="heading-continue">
+                  <div className="section-header">
+                    <div>
+                      <p className="section-kicker">En curso</p>
+                      <h2 id="heading-continue" className="section-title">
+                        Seguir donde lo dejaste
+                      </h2>
+                    </div>
+                  </div>
+
+                  <div className="media-grid">
+                    {startedItems.map((item) => (
+                      <MediaCard
+                        key={item.id}
+                        item={item}
+                        showTypeTag
+                        onSelect={(it) => setSelectedId(it.id)}
+                        onQuickAction={handleQuickAction}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Cine y series sin historial — registro honesto en un toque */}
+              {unknownShowcase.length > 0 && (
+                <section className="section-block" aria-labelledby="heading-radar">
+                  <div className="section-header">
+                    <div>
+                      <p className="section-kicker">
+                        Cine con alta nota FilmAffinity · Series con alta nota IMDb
+                      </p>
+                      <h2 id="heading-radar" className="section-title">
+                        ¿Ya conoces estas obras? Regístralas en un toque
+                      </h2>
+                      <p className="section-desc">
+                        No asumimos que no las hayas visto: marca rápidamente si ya las disfrutaste o guárdalas
+                        para otro día.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleSelectView('movie')}
+                    >
+                      <span>Ver filmoteca</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+
+                  <div className="media-grid">
+                    {unknownShowcase.map((item) => (
+                      <MediaCard
+                        key={item.id}
+                        item={item}
+                        showTypeTag
+                        onSelect={(it) => setSelectedId(it.id)}
+                        onQuickAction={handleQuickAction}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Explorador completo con todos los filtros */}
+              <section className="section-block" aria-labelledby="heading-explore">
+                <div className="section-header">
+                  <div>
+                    <p className="section-kicker">Archivo unificado</p>
+                    <h2 id="heading-explore" className="section-title">
+                      Explora y filtra toda tu colección
+                    </h2>
+                  </div>
+                </div>
+
+                <FilterBar
+                  filters={effectiveFilters}
+                  onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+                  onReset={() => setFilters(INITIAL_FILTERS)}
+                  genres={availableGenres}
+                  platforms={availablePlatforms}
+                  totalMatched={filteredItems.length}
+                  hasSamples={sampleCount > 0}
+                  onSurpriseFromFilters={handleSurpriseFromFilters}
+                />
+
+                {filteredItems.length > 0 ? (
+                  <div className="media-grid">
+                    {filteredItems.map((item) => (
+                      <MediaCard
+                        key={item.id}
+                        item={item}
+                        showTypeTag
+                        onSelect={(it) => setSelectedId(it.id)}
+                        onQuickAction={handleQuickAction}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-state">
+                    <h3>No hay resultados con esos filtros</h3>
+                    <p>
+                      Ajusta los filtros activos, añade un nuevo título manualmente o importa tus listas de
+                      CSV, Excel, JSON o Google Keep.
+                    </p>
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setFilters(INITIAL_FILTERS)}
+                      >
+                        Restablecer filtros
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          setEditingItem(null);
+                          setFormOpen(true);
+                        }}
+                      >
+                        <Plus size={14} />
+                        <span>Añadir título</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+          </main>
+        </>
+      ) : (
+        /* VISTA DEDICADA DE BIBLIOTECA (PELÍCULAS / SERIES / VIDEOJUEGOS / AUDIOLIBROS) */
+        <main className="main-content">
+          <div className="container">
+            <div className="section-header" style={{ marginBottom: 24 }}>
+              <div>
+                <p className="section-kicker">
+                  Biblioteca ·{' '}
+                  {activeView === 'movie'
+                    ? 'Referencia crítica: FilmAffinity'
+                    : activeView === 'series'
+                      ? 'Referencia crítica: IMDb'
+                      : activeView === 'audiobook'
+                        ? 'Audible y escuchas registradas'
+                        : 'Partidas, progreso y lista Keep'}
+                </p>
+                <h1
+                  style={{
+                    fontFamily: 'var(--font-display)',
+                    fontSize: 'clamp(2.1rem, 3.6vw, 3.2rem)',
+                    lineHeight: 1.05,
+                    margin: 0,
+                  }}
+                >
+                  {MEDIA_TYPE_META[activeView].plural}
+                </h1>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-sm" onClick={() => setImportOpen(true)}>
+                  <Upload size={14} />
+                  <span>
+                    {activeView === 'game'
+                      ? 'Importar lista «Games»'
+                      : activeView === 'audiobook'
+                        ? 'Importar lista «audiolibros» / Audible'
+                        : 'Importar lista'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    setEditingItem(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>Añadir {MEDIA_TYPE_META[activeView].label.toLowerCase()}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Pestañas rápidas de estado */}
+            <div className="chip-row" style={{ marginBottom: 18 }}>
+              {(
+                [
+                  { id: 'all', label: 'Todos' },
+                  { id: 'empezado', label: 'Empezados' },
+                  { id: 'pendiente', label: 'Pendientes' },
+                  {
+                    id: 'terminado',
+                    label:
+                      activeView === 'movie'
+                        ? 'Vistas'
+                        : activeView === 'audiobook'
+                          ? 'Escuchados'
+                          : 'Terminados',
+                  },
+                  ...(activeView === 'movie' || activeView === 'series'
+                    ? [{ id: 'sin_registrar' as const, label: 'Sin registrar' }]
+                    : []),
+                ] as { id: MediaStatus | 'all'; label: string }[]
+              ).map((st) => {
+                const n =
+                  st.id === 'all'
+                    ? viewItemsBase.length
+                    : viewItemsBase.filter((i) => i.status === st.id).length;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`chip ${filters.status === st.id ? 'active' : ''}`}
+                    onClick={() => setFilters((prev) => ({ ...prev, status: st.id }))}
+                  >
+                    <span>{st.label}</span>
+                    <span className="chip-sub">{n}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <FilterBar
+              filters={effectiveFilters}
+              onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+              onReset={() => setFilters({ ...INITIAL_FILTERS, type: activeView })}
+              lockedType={activeView}
+              genres={availableGenres}
+              platforms={availablePlatforms}
+              totalMatched={filteredItems.length}
+              hasSamples={sampleCount > 0}
+              onSurpriseFromFilters={handleSurpriseFromFilters}
+            />
+
+            {filteredItems.length > 0 ? (
+              <div className="media-grid">
+                {filteredItems.map((item) => (
+                  <MediaCard
+                    key={item.id}
+                    item={item}
+                    onSelect={(it) => setSelectedId(it.id)}
+                    onQuickAction={handleQuickAction}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="empty-state">
+                <h3>Esta vista de {MEDIA_TYPE_META[activeView].plural.toLowerCase()} está vacía</h3>
+                <p>
+                  Añade títulos manualmente, importa una lista desde CSV, Excel, JSON o Google Keep, o limpia
+                  los filtros activos.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setFilters({ ...INITIAL_FILTERS, type: activeView })}
+                  >
+                    Ver todos
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setImportOpen(true)}
+                  >
+                    <Upload size={14} />
+                    <span>Importar lista</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
+      )}
+
+      <footer className="app-footer">
+        <div className="app-footer-inner">
+          <span>
+            <strong style={{ color: 'var(--text-primary)' }}>Planazo</strong> · Guardado local en tu
+            navegador, sin cuentas ni claves externas.
+          </span>
+          <span>
+            Películas: referencia FilmAffinity · Series: referencia IMDb · Solo notas verificadas.
+          </span>
+        </div>
+      </footer>
+
+      {/* Modales */}
+      <DetailModal
+        item={selectedItem}
+        onClose={() => setSelectedId(null)}
+        onUpdate={handleUpdateItem}
+        onEdit={(it) => {
+          setSelectedId(null);
+          setEditingItem(it);
+          setFormOpen(true);
+        }}
+        onDelete={handleDeleteItem}
+        onQuickAction={(it, action) => {
+          handleQuickAction(it, action);
+        }}
+      />
+
+      <ItemFormModal
+        isOpen={formOpen}
+        editingItem={editingItem}
+        defaultType={activeTypeForNew}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingItem(null);
+        }}
+        onSave={handleSaveForm}
+      />
+
+      <ImportExportModal
+        isOpen={importOpen}
+        items={items}
+        defaultType={activeTypeForNew}
+        onClose={() => setImportOpen(false)}
+        onCommitImport={handleCommitImport}
+      />
+
+      <TasteProfileModal
+        isOpen={tasteOpen}
+        profile={tasteProfile}
+        sampleCount={sampleCount}
+        onClose={() => setTasteOpen(false)}
+        onSave={(next) => {
+          setTasteProfile(next);
+          notify('Perfil de gustos actualizado');
+        }}
+        onClearSamples={handleClearSamples}
+        onRestoreSamples={handleRestoreSamples}
+        onResetAll={handleResetAll}
+      />
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          <span className="toast-dot" />
+          <span>{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
