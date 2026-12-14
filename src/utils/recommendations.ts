@@ -340,6 +340,66 @@ function buildHeadline(item: MediaItem, matchedGenres: string[], mood: MoodId): 
   return 'Propuesta afinada según tu perfil y tiempo disponible';
 }
 
+function stableCirclePos(id: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 1000;
+}
+
+/**
+ * Selecciona `count` títulos rotando de forma determinista según `slot` (cada 2 h de inactividad o rotación manual):
+ * - Dentro del mismo `slot`, el orden relativo de los títulos no cambia al marcar uno (solo entra uno nuevo en su hueco).
+ * - Al avanzar `slot`, los títulos anteriores pasan al final del ciclo y entran nuevos, pudiendo volver en ciclos futuros.
+ * - Prioriza portadas visualmente distintas (`coverImage`) dentro de la misma fila para evitar repeticiones seguidas.
+ */
+export function selectDiverseRotatedItems(
+  items: MediaItem[],
+  count: number,
+  slot: number
+): MediaItem[] {
+  if (items.length <= count) {
+    // Aun con pocos elementos, evitar repetir portadas adyacentes si es posible
+    const ordered = [...items].sort(
+      (a, b) =>
+        ((stableCirclePos(a.id) - ((slot * 167) % 1000) + 1000) % 1000) -
+        ((stableCirclePos(b.id) - ((slot * 167) % 1000) + 1000) % 1000)
+    );
+    return ordered;
+  }
+
+  const cursor = ((slot % 1000) * 167) % 1000;
+  const rotated = [...items].sort((a, b) => {
+    const da = (stableCirclePos(a.id) - cursor + 1000) % 1000;
+    const db = (stableCirclePos(b.id) - cursor + 1000) % 1000;
+    return da - db;
+  });
+
+  const picked: MediaItem[] = [];
+  const deferred: MediaItem[] = [];
+  const usedCovers = new Set<string>();
+
+  for (const item of rotated) {
+    const coverKey = item.coverImage || `editorial::${item.posterTone || item.id}`;
+    if (!item.coverImage || !usedCovers.has(coverKey)) {
+      picked.push(item);
+      if (item.coverImage) usedCovers.add(coverKey);
+      if (picked.length >= count) break;
+    } else {
+      deferred.push(item);
+    }
+  }
+
+  for (const item of deferred) {
+    if (picked.length >= count) break;
+    picked.push(item);
+  }
+
+  return picked;
+}
+
 export function isAllowedByMovieAge(item: MediaItem, profile: TasteProfile): boolean {
   if (item.type !== 'movie') return true;
   if (!profile.maxMovieAgeYears || profile.maxMovieAgeYears <= 0) return true;

@@ -153,17 +153,18 @@ img {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 12px;
 }
 
 .brand-btn {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   background: none;
   border: none;
   padding: 4px 0;
   text-align: left;
+  flex-shrink: 0;
 }
 
 .brand-mark {
@@ -180,7 +181,7 @@ img {
 
 .brand-wordmark {
   font-family: var(--font-display);
-  font-size: 1.75rem;
+  font-size: 1.7rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;
@@ -190,8 +191,8 @@ img {
 .brand-sub {
   display: block;
   font-family: var(--font-mono);
-  font-size: 0.65rem;
-  letter-spacing: 0.18em;
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text-muted);
   margin-top: 2px;
@@ -200,9 +201,10 @@ img {
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
+  min-width: 0;
 }
 
 .nav-links::-webkit-scrollbar {
@@ -212,15 +214,16 @@ img {
 .nav-tab {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  padding: 8px 14px;
-  font-size: 0.88rem;
+  padding: 7px 10px;
+  font-size: 0.84rem;
   font-weight: 500;
   color: var(--text-secondary);
   white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.2s var(--ease-cinema), background 0.2s var(--ease-cinema), border-color 0.2s var(--ease-cinema);
 }
 
@@ -248,7 +251,7 @@ img {
 .nav-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -1565,17 +1568,7 @@ img {
    RESPONSIVE BREAKPOINTS
    ========================================================================= */
 
-@media (max-width: 1120px) {
-  .hero-content {
-    grid-template-columns: 1fr;
-    padding: 32px 0 38px;
-  }
-  .library-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 780px) {
+@media (max-width: 1180px) {
   .navbar-inner {
     height: auto;
     padding: 12px 0;
@@ -1587,6 +1580,19 @@ img {
     padding-top: 6px;
     border-top: 1px solid var(--border-hairline);
   }
+}
+
+@media (max-width: 1120px) {
+  .hero-content {
+    grid-template-columns: 1fr;
+    padding: 32px 0 38px;
+  }
+  .library-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 780px) {
   .tonight-card {
     grid-template-columns: 1fr;
   }

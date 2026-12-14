@@ -5,6 +5,7 @@ import {
   Gamepad2,
   Headphones,
   Plus,
+  RefreshCw,
   Trash2,
   Tv,
   Upload,
@@ -45,17 +46,20 @@ import {
   applyLibraryFilters,
   getTonightRecommendations,
   pickSurpriseRecommendation,
+  selectDiverseRotatedItems,
 } from './utils/recommendations';
 import {
   DEFAULT_TASTE_PROFILE,
   getOrCreateDeviceId,
   loadBannerDismissed,
   loadDeletedIds,
+  loadRotationState,
   loadStoredItems,
   loadSyncConfig,
   loadTasteProfile,
   saveBannerDismissed,
   saveDeletedIds,
+  saveRotationState,
   saveStoredItems,
   saveSyncConfig,
   saveTasteProfile,
@@ -74,6 +78,8 @@ const INITIAL_FILTERS: FilterState = {
   hideSamples: false,
 };
 
+const ROTATION_INTERVAL_MS = 2 * 60 * 60 * 1000; // 2 horas sin interacción
+
 export function App() {
   const [items, setItems] = useState<MediaItem[]>(() => {
     const stored = loadStoredItems();
@@ -87,9 +93,38 @@ export function App() {
   );
   const [syncError, setSyncError] = useState<string | null>(null);
   const [localDirtyVersion, setLocalDirtyVersion] = useState(0);
+  const [rotationState, setRotationState] = useState(() => loadRotationState());
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => loadBannerDismissed());
   const [confirmClearView, setConfirmClearView] = useState<MediaType | null>(null);
+
+  // Persistir y rotar automáticamente cada 2 horas si no se marca ninguna sugerencia
+  useEffect(() => {
+    saveRotationState(rotationState);
+  }, [rotationState]);
+
+  useEffect(() => {
+    const checkAutoRotate = () => {
+      const now = Date.now();
+      setRotationState((prev) => {
+        const elapsed = now - prev.lastActivityAt;
+        if (elapsed < ROTATION_INTERVAL_MS) return prev;
+        const steps = Math.max(1, Math.floor(elapsed / ROTATION_INTERVAL_MS));
+        return { slot: prev.slot + steps, lastActivityAt: now };
+      });
+    };
+
+    checkAutoRotate();
+    const interval = window.setInterval(checkAutoRotate, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkAutoRotate();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Estado del selector principal «¿Qué veo, juego o escucho ahora?»
   const [heroMood, setHeroMood] = useState<MoodId>('cualquiera');
@@ -418,34 +453,38 @@ export function App() {
     [items]
   );
 
-  const unknownShowcase = useMemo(
-    () =>
-      getTonightRecommendations(
-        recommendationPool.filter(
-          (i) => (i.type === 'movie' || i.type === 'series') && i.status === 'sin_registrar'
-        ),
-        tasteProfile,
-        'cualquiera',
-        'cualquiera',
-        'all'
-      )
-        .slice(0, 6)
-        .map((r) => r.item),
-    [recommendationPool, tasteProfile]
-  );
+  const unknownShowcase = useMemo(() => {
+    const eligible = getTonightRecommendations(
+      recommendationPool.filter(
+        (i) => (i.type === 'movie' || i.type === 'series') && i.status === 'sin_registrar'
+      ),
+      tasteProfile,
+      'cualquiera',
+      'cualquiera',
+      'all'
+    ).map((r) => r.item);
+    return selectDiverseRotatedItems(eligible, 6, rotationState.slot);
+  }, [recommendationPool, tasteProfile, rotationState.slot]);
 
   const discoveryForActiveView = useMemo(() => {
     if (activeView === 'home') return [];
-    return getTonightRecommendations(
+    const eligible = getTonightRecommendations(
       discoveryCandidates.filter((i) => i.type === activeView),
       tasteProfile,
       'cualquiera',
       'cualquiera',
       activeView
-    )
-      .slice(0, 8)
-      .map((r) => r.item);
-  }, [activeView, discoveryCandidates, tasteProfile]);
+    ).map((r) => r.item);
+    return selectDiverseRotatedItems(eligible, 8, rotationState.slot);
+  }, [activeView, discoveryCandidates, tasteProfile, rotationState.slot]);
+
+  const handleRotateDiscoveryNow = () => {
+    setRotationState((prev) => ({
+      slot: prev.slot + 1,
+      lastActivityAt: Date.now(),
+    }));
+    notify('Mostrando un nuevo grupo de sugerencias');
+  };
 
   // Acciones CRUD y registro en 1 toque (también promueve sugerencias de descubrimiento a tu biblioteca real)
   const recordDeletions = useCallback((ids: string[], iso: string) => {
@@ -462,6 +501,9 @@ export function App() {
   const handleQuickAction = (item: MediaItem, action: 'seen' | 'liked' | 'save' | 'dismiss') => {
     const nowIso = new Date().toISOString();
     const today = nowIso.slice(0, 10);
+    // Reiniciar el contador de inactividad de 2 h sin mover el slot actual:
+    // así solo se reemplaza la tarjeta pulsada mientras las demás siguen estables.
+    setRotationState((prev) => ({ ...prev, lastActivityAt: Date.now() }));
     const applyPatch = (base: MediaItem): MediaItem => {
       const cleaned: MediaItem = {
         ...base,
@@ -926,24 +968,36 @@ export function App() {
                   <div className="section-header">
                     <div>
                       <p className="section-kicker">
-                        Cine con alta nota FilmAffinity · Series con alta nota IMDb
+                        Cine FilmAffinity (últimos 30 años) · Series IMDb · Rota automáticamente cada 2 h
                       </p>
                       <h2 id="heading-radar" className="section-title">
                         ¿Ya conoces estas obras? Regístralas en un toque
                       </h2>
                       <p className="section-desc">
-                        No asumimos que no las hayas visto: marca rápidamente si ya las disfrutaste o guárdalas
-                        para otro día.
+                        Al marcar una entra una nueva al instante; si pasan 2 horas sin tocar ninguna, se
+                        renuevan automáticamente (las que no marques podrán volver más adelante).
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => handleSelectView('movie')}
-                    >
-                      <span>Ver filmoteca</span>
-                      <ArrowRight size={14} />
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        id="btn-rotate-radar-now"
+                        className="btn btn-sm"
+                        onClick={handleRotateDiscoveryNow}
+                        title="Cambiar ahora a otro grupo de 6 obras"
+                      >
+                        <RefreshCw size={14} />
+                        <span>Rotar ahora</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => handleSelectView('movie')}
+                      >
+                        <span>Ver filmoteca</span>
+                        <ArrowRight size={14} />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="media-grid">
@@ -1225,16 +1279,25 @@ export function App() {
                 <div className="section-header">
                   <div>
                     <p className="section-kicker">
-                      Motor de descubrimiento · Excluye automáticamente lo que ya tienes registrado
+                      Motor de descubrimiento · Excluye tus títulos · Rota automáticamente cada 2 h
                     </p>
                     <h2 id="heading-library-discover" className="section-title">
                       Sugerencias para descubrir en {MEDIA_TYPE_META[activeView].plural.toLowerCase()}
                     </h2>
                     <p className="section-desc">
-                      Marca en un toque si ya las conoces, si te gustaron o guárdalas en tus pendientes para
-                      añadirlas a tu biblioteca real.
+                      Marca en un toque si ya las conoces, si te gustaron o guárdalas en pendientes. Si no tocas
+                      ninguna durante 2 horas, se sustituyen automáticamente por otras (pudiendo volver más adelante).
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleRotateDiscoveryNow}
+                    title="Ver otro grupo de sugerencias ahora"
+                  >
+                    <RefreshCw size={14} />
+                    <span>Rotar ahora</span>
+                  </button>
                 </div>
 
                 <div className="media-grid">

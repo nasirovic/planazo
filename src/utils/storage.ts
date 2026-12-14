@@ -7,6 +7,7 @@ const STORAGE_KEYS = {
   SYNC_CONFIG: 'planazo_sync_config_v1',
   DELETED_IDS: 'planazo_deleted_ids_v1',
   DEVICE_ID: 'planazo_device_id_v1',
+  ROTATION: 'planazo_discovery_rotation_v1',
 };
 
 export const DEFAULT_TASTE_PROFILE: TasteProfile = {
@@ -142,6 +143,35 @@ export function loadDeletedIds(): Record<string, string> {
 export function saveDeletedIds(deletedIds: Record<string, string>): void {
   try {
     localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(deletedIds));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export interface DiscoveryRotationState {
+  slot: number;
+  lastActivityAt: number;
+}
+
+export function loadRotationState(): DiscoveryRotationState {
+  const now = Date.now();
+  const defaultSlot = Math.floor(now / (2 * 60 * 60 * 1000));
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.ROTATION);
+    if (!raw) return { slot: defaultSlot, lastActivityAt: now };
+    const parsed = JSON.parse(raw) as Partial<DiscoveryRotationState>;
+    if (typeof parsed.slot === 'number' && typeof parsed.lastActivityAt === 'number') {
+      return { slot: parsed.slot, lastActivityAt: parsed.lastActivityAt };
+    }
+    return { slot: defaultSlot, lastActivityAt: now };
+  } catch {
+    return { slot: defaultSlot, lastActivityAt: now };
+  }
+}
+
+export function saveRotationState(state: DiscoveryRotationState): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.ROTATION, JSON.stringify(state));
   } catch {
     // Ignore storage error
   }
