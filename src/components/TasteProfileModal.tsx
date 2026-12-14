@@ -35,6 +35,8 @@ export function TasteProfileModal({
   const [valuesStrongWriting, setValuesStrongWriting] = useState(true);
   const [preferFA, setPreferFA] = useState(true);
   const [preferImdb, setPreferImdb] = useState(true);
+  const [onlyRecentMovies, setOnlyRecentMovies] = useState(true);
+  const [limitAudiobooksInHero, setLimitAudiobooksInHero] = useState(true);
   const [customNote, setCustomNote] = useState('');
   const [confirmClearType, setConfirmClearType] = useState<MediaType | null>(null);
 
@@ -47,6 +49,8 @@ export function TasteProfileModal({
     setValuesStrongWriting(profile.valuesStrongWriting);
     setPreferFA(profile.preferHighFilmAffinityForMovies);
     setPreferImdb(profile.preferHighImdbForSeries);
+    setOnlyRecentMovies((profile.maxMovieAgeYears ?? 30) > 0);
+    setLimitAudiobooksInHero(profile.limitAudiobooksInHero ?? true);
     setCustomNote(profile.customNote);
     setConfirmClearType(null);
   }, [isOpen, profile]);
@@ -69,6 +73,8 @@ export function TasteProfileModal({
       valuesStrongWriting,
       preferHighFilmAffinityForMovies: preferFA,
       preferHighImdbForSeries: preferImdb,
+      maxMovieAgeYears: onlyRecentMovies ? 30 : 0,
+      limitAudiobooksInHero,
       customNote: customNote.trim(),
     });
     onClose();
@@ -131,6 +137,26 @@ export function TasteProfileModal({
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
                 <input type="checkbox" checked={preferImdb} onChange={(e) => setPreferImdb(e.target.checked)} />
                 <span>Priorizar series con buena nota verificada en IMDb</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={onlyRecentMovies}
+                  onChange={(e) => setOnlyRecentMovies(e.target.checked)}
+                />
+                <span>
+                  No sugerir películas de hace más de 30 años (solo desde {new Date().getFullYear() - 30} en adelante)
+                </span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={limitAudiobooksInHero}
+                  onChange={(e) => setLimitAudiobooksInHero(e.target.checked)}
+                />
+                <span>
+                  Priorizar películas, series y juegos en «Todo» (sugerir audiolibros solo ocasionalmente)
+                </span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
                 <input

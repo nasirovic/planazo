@@ -14,6 +14,8 @@ export const DEFAULT_TASTE_PROFILE: TasteProfile = {
   valuesStrongWriting: true,
   preferHighFilmAffinityForMovies: true,
   preferHighImdbForSeries: true,
+  maxMovieAgeYears: 30,
+  limitAudiobooksInHero: true,
   customNote:
     'Historias con guion afilado, misterio y ciencia ficción inteligente, fotografía memorable y dirección de arte cuidada. Referencia IMDb para series y FilmAffinity para películas.',
 };

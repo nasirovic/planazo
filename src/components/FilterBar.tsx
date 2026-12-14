@@ -109,6 +109,7 @@ export function FilterBar({
             <option value="pendiente">Pendiente</option>
             <option value="terminado">Terminado / Visto</option>
             <option value="sin_registrar">Sin registrar (desconocido)</option>
+            <option value="descartado">No me interesa (descartada)</option>
           </select>
         </div>
 

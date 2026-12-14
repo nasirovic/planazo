@@ -1,6 +1,6 @@
 export type MediaType = 'movie' | 'series' | 'game' | 'audiobook';
 
-export type MediaStatus = 'sin_registrar' | 'pendiente' | 'empezado' | 'terminado';
+export type MediaStatus = 'sin_registrar' | 'pendiente' | 'empezado' | 'terminado' | 'descartado';
 
 export type MoodId =
   | 'cualquiera'
@@ -91,6 +91,10 @@ export interface TasteProfile {
   valuesStrongWriting: boolean;
   preferHighFilmAffinityForMovies: boolean;
   preferHighImdbForSeries: boolean;
+  /** Antigüedad máxima en años para sugerencias automáticas de películas (0 = sin límite) */
+  maxMovieAgeYears: number;
+  /** En sugerencias generales ("Todo"), prioriza cine/series/juegos y muestra audiolibros solo ocasionalmente */
+  limitAudiobooksInHero: boolean;
   customNote: string;
 }
 

@@ -1,4 +1,5 @@
 import {
+  Ban,
   BookmarkPlus,
   Check,
   Clock,
@@ -31,7 +32,7 @@ interface HeroTonightProps {
   onSurprisePick: () => void;
   onNextAlternative: () => void;
   onOpenDetail: (item: MediaItem) => void;
-  onQuickAction: (item: MediaItem, action: 'seen' | 'liked' | 'save') => void;
+  onQuickAction: (item: MediaItem, action: 'seen' | 'liked' | 'save' | 'dismiss') => void;
 }
 
 export function HeroTonight({
@@ -307,6 +308,15 @@ export function HeroTonight({
                       >
                         <BookmarkPlus size={13} />
                         <span>Guardar</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onQuickAction(recItem, 'dismiss')}
+                        title="Descartar: no creo que me guste y prefiero que no me la sugieras"
+                      >
+                        <Ban size={13} />
+                        <span>No me interesa</span>
                       </button>
                     </div>
                   </div>

@@ -72,6 +72,10 @@ export function getProgressSummary(item: MediaItem): {
     return { label: 'Terminada', percent: 100 };
   }
 
+  if (item.status === 'descartado') {
+    return { label: 'No me interesa (descartada)', percent: 0 };
+  }
+
   if (item.status === 'sin_registrar') {
     return { label: 'Sin historial registrado', percent: 0 };
   }
@@ -165,8 +169,10 @@ export function scoreItemForContext(
   const reasons: string[] = [];
   const fitTags: string[] = [];
 
-  // Nunca priorizar algo ya terminado en recomendaciones activas
-  if (item.status === 'terminado') {
+  // Nunca priorizar algo ya terminado o descartado en recomendaciones activas
+  if (item.status === 'descartado') {
+    score -= 120;
+  } else if (item.status === 'terminado') {
     score -= 90;
   }
 
@@ -334,6 +340,18 @@ function buildHeadline(item: MediaItem, matchedGenres: string[], mood: MoodId): 
   return 'Propuesta afinada según tu perfil y tiempo disponible';
 }
 
+export function isAllowedByMovieAge(item: MediaItem, profile: TasteProfile): boolean {
+  if (item.type !== 'movie') return true;
+  if (!profile.maxMovieAgeYears || profile.maxMovieAgeYears <= 0) return true;
+  if (typeof item.year !== 'number') return true;
+  // Aplicar el límite de antigüedad a sugerencias y obras sin registrar (si el usuario guarda una clásica manualmente como pendiente/empezada, se respeta)
+  if (item.isDiscovery || item.isSample || item.status === 'sin_registrar') {
+    const minYear = new Date().getFullYear() - profile.maxMovieAgeYears;
+    return item.year >= minYear;
+  }
+  return true;
+}
+
 export function getTonightRecommendations(
   items: MediaItem[],
   profile: TasteProfile,
@@ -343,14 +361,47 @@ export function getTonightRecommendations(
   excludeIds: string[] = []
 ): RecommendationResult[] {
   const candidates = items.filter(
-    (item) => item.status !== 'terminado' && !excludeIds.includes(item.id)
+    (item) =>
+      item.status !== 'terminado' &&
+      item.status !== 'descartado' &&
+      isAllowedByMovieAge(item, profile) &&
+      !excludeIds.includes(item.id)
   );
 
-  const scored = candidates.map((item) =>
-    scoreItemForContext(item, profile, mood, timeWindow, preferredType)
-  );
+  const shouldDeferAudiobooks =
+    preferredType === 'all' && mood !== 'escucha_relajada' && profile.limitAudiobooksInHero;
 
-  return scored.sort((a, b) => b.score - a.score);
+  const scored = candidates
+    .map((item) => {
+      const res = scoreItemForContext(item, profile, mood, timeWindow, preferredType);
+      if (shouldDeferAudiobooks && item.type === 'audiobook' && item.status !== 'empezado') {
+        return { ...res, score: Math.max(0, res.score - 24) };
+      }
+      return res;
+    })
+    .sort((a, b) => b.score - a.score);
+
+  if (!shouldDeferAudiobooks) {
+    return scored;
+  }
+
+  // En modo general («Todo»), priorizar películas, series y videojuegos y espaciar los audiolibros (solo ocasionales)
+  const primary = scored.filter((r) => r.item.type !== 'audiobook');
+  const audiobooks = scored.filter((r) => r.item.type === 'audiobook');
+  if (primary.length === 0 || audiobooks.length === 0) return scored;
+
+  const mixed: RecommendationResult[] = [];
+  let aIdx = 0;
+  primary.forEach((entry, idx) => {
+    mixed.push(entry);
+    if ((idx + 1) % 6 === 0 && aIdx < audiobooks.length) {
+      mixed.push(audiobooks[aIdx++]);
+    }
+  });
+  while (aIdx < audiobooks.length) {
+    mixed.push(audiobooks[aIdx++]);
+  }
+  return mixed;
 }
 
 export function pickSurpriseRecommendation(
@@ -375,8 +426,21 @@ export function pickSurpriseRecommendation(
     return fallback[0] || null;
   }
 
-  // Selección ponderada entre el top 6 para que siempre sea relevante pero sorprendente
-  const pool = ranked.slice(0, Math.min(6, ranked.length));
+  const shouldDeferAudiobooks =
+    preferredType === 'all' && mood !== 'escucha_relajada' && profile.limitAudiobooksInHero;
+
+  let selectionSource = ranked;
+  if (shouldDeferAudiobooks) {
+    const primary = ranked.filter((r) => r.item.type !== 'audiobook');
+    const audiobooks = ranked.filter((r) => r.item.type === 'audiobook');
+    if (primary.length > 0) {
+      // ~88 % cine/series/juegos y ~12 % audiolibro ocasional
+      selectionSource = audiobooks.length > 0 && Math.random() < 0.12 ? audiobooks : primary;
+    }
+  }
+
+  // Selección ponderada entre el top 8 para que siempre sea relevante pero sorprendente
+  const pool = selectionSource.slice(0, Math.min(8, selectionSource.length));
   const totalWeight = pool.reduce((sum, entry, idx) => sum + Math.max(10, entry.score - idx * 4), 0);
   let r = Math.random() * totalWeight;
   for (let i = 0; i < pool.length; i++) {

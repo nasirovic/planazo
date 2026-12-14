@@ -728,6 +728,12 @@ img {
   color: #c7c1b6;
 }
 
+.status-badge.descartado {
+  background: rgba(34, 28, 32, 0.9);
+  color: #9e9399;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .tag-pill {
   display: inline-flex;
   align-items: center;
@@ -1091,7 +1097,7 @@ img {
   padding-top: 10px;
   border-top: 1px solid var(--border-hairline);
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
 }
 
@@ -1100,13 +1106,14 @@ img {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 6px 4px;
-  font-size: 0.71rem;
+  padding: 6px 5px;
+  font-size: 0.7rem;
   font-weight: 600;
   border-radius: 6px;
   border: 1px solid var(--border-hairline);
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-secondary);
+  white-space: nowrap;
   transition: all 0.18s ease;
 }
 
@@ -1124,6 +1131,12 @@ img {
 
 .triage-btn.save:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.triage-btn.dismiss:hover {
+  background: rgba(120, 110, 120, 0.18);
+  color: #d6cdd6;
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 /* =========================================================================

@@ -558,6 +558,9 @@ function parseMediaType(raw: string, fallback: MediaType): MediaType {
 function parseStatus(raw: string, fallback: MediaStatus): MediaStatus {
   const v = raw.toLowerCase().trim();
   if (!v) return fallback;
+  if (/descart|no me interesa|paso|dropped|skipped|ignored|never/.test(v)) {
+    return 'descartado';
+  }
   if (/termin|visto|vista|jugado|escuchado|complet|done|finished|watched|played|true|sí|si|1|✓/.test(v)) {
     return 'terminado';
   }
@@ -725,8 +728,9 @@ export function mergeMediaItems(existing: MediaItem, incoming: MediaItem): Media
   const statusRank: Record<MediaStatus, number> = {
     sin_registrar: 0,
     pendiente: 1,
-    empezado: 2,
-    terminado: 3,
+    descartado: 2,
+    empezado: 3,
+    terminado: 4,
   };
 
   const mergedStatus =

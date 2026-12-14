@@ -300,7 +300,7 @@ export function App() {
   }, [activeView, discoveryCandidates, tasteProfile]);
 
   // Acciones CRUD y registro en 1 toque (también promueve sugerencias de descubrimiento a tu biblioteca real)
-  const handleQuickAction = (item: MediaItem, action: 'seen' | 'liked' | 'save') => {
+  const handleQuickAction = (item: MediaItem, action: 'seen' | 'liked' | 'save' | 'dismiss') => {
     const today = new Date().toISOString().slice(0, 10);
     const applyPatch = (base: MediaItem): MediaItem => {
       const cleaned: MediaItem = {
@@ -308,6 +308,13 @@ export function App() {
         isSample: false,
         isDiscovery: false,
       };
+      if (action === 'dismiss') {
+        return {
+          ...cleaned,
+          status: 'descartado',
+          liked: false,
+        };
+      }
       if (action === 'seen') {
         return {
           ...cleaned,
@@ -341,7 +348,9 @@ export function App() {
       }
     }
 
-    if (action === 'seen') {
+    if (action === 'dismiss') {
+      notify(`Descartada (no volverá a sugerirse): ${item.title}`);
+    } else if (action === 'seen') {
       const verb =
         item.type === 'game'
           ? 'Marcado como jugado'
@@ -457,12 +466,15 @@ export function App() {
   };
 
   const handleSurpriseFromFilters = () => {
-    const candidates = filteredItems.filter((i) => i.status !== 'terminado');
+    const candidates = filteredItems.filter(
+      (i) => i.status !== 'terminado' && i.status !== 'descartado'
+    );
+    const nonDiscarded = filteredItems.filter((i) => i.status !== 'descartado');
     const pool =
       candidates.length > 0
         ? candidates
-        : filteredItems.length > 0
-          ? filteredItems
+        : nonDiscarded.length > 0
+          ? nonDiscarded
           : activeView === 'home'
             ? discoveryCandidates
             : discoveryForActiveView;
@@ -884,6 +896,7 @@ export function App() {
                   ...(activeView === 'movie' || activeView === 'series'
                     ? [{ id: 'sin_registrar' as const, label: 'Sin registrar' }]
                     : []),
+                  { id: 'descartado', label: 'No me interesa' },
                 ] as { id: MediaStatus | 'all'; label: string }[]
               ).map((st) => {
                 const n =

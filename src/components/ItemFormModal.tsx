@@ -254,6 +254,7 @@ export function ItemFormModal({
                 <option value="pendiente">Pendiente</option>
                 <option value="empezado">Empezado</option>
                 <option value="terminado">Terminado / Visto</option>
+                <option value="descartado">No me interesa (descartada)</option>
                 {(type === 'movie' || type === 'series') && (
                   <option value="sin_registrar">Sin registrar (desconocido)</option>
                 )}

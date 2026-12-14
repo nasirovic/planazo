@@ -1,4 +1,4 @@
-import { BookmarkPlus, Check, Heart, Star } from 'lucide-react';
+import { Ban, BookmarkPlus, Check, Heart, Star } from 'lucide-react';
 import { MEDIA_TYPE_META, STATUS_LABELS } from '../data/sampleCatalog';
 import type { MediaItem } from '../types/media';
 import {
@@ -14,7 +14,7 @@ interface MediaCardProps {
   item: MediaItem;
   showTypeTag?: boolean;
   onSelect: (item: MediaItem) => void;
-  onQuickAction: (item: MediaItem, action: 'seen' | 'liked' | 'save') => void;
+  onQuickAction: (item: MediaItem, action: 'seen' | 'liked' | 'save' | 'dismiss') => void;
 }
 
 export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }: MediaCardProps) {
@@ -142,6 +142,15 @@ export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }
             >
               <BookmarkPlus size={12} />
               <span>Guardar</span>
+            </button>
+            <button
+              type="button"
+              className="triage-btn dismiss"
+              onClick={() => onQuickAction(item, 'dismiss')}
+              title="Descartar: no creo que me vaya a gustar (dejar de sugerir)"
+            >
+              <Ban size={12} />
+              <span>No me interesa</span>
             </button>
           </div>
         )}

@@ -85,6 +85,7 @@ export const STATUS_LABELS = {
   pendiente: 'Pendiente',
   empezado: 'Empezado',
   terminado: 'Terminado',
+  descartado: 'No me interesa',
 } as const;
 
 export const SAMPLE_CATALOG: MediaItem[] = [

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Ban,
   BookmarkPlus,
   Check,
   Edit3,
@@ -21,7 +22,7 @@ interface DetailModalProps {
   onUpdate: (updated: MediaItem) => void;
   onEdit: (item: MediaItem) => void;
   onDelete: (item: MediaItem) => void;
-  onQuickAction: (item: MediaItem, action: 'seen' | 'liked' | 'save') => void;
+  onQuickAction: (item: MediaItem, action: 'seen' | 'liked' | 'save' | 'dismiss') => void;
 }
 
 export function DetailModal({
@@ -287,6 +288,15 @@ export function DetailModal({
                       <BookmarkPlus size={14} />
                       <span>Guardar para después</span>
                     </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onQuickAction(item, 'dismiss')}
+                      title="Descartar: no creo que me vaya a gustar (no volver a sugerir)"
+                    >
+                      <Ban size={14} />
+                      <span>No me interesa</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -295,7 +305,7 @@ export function DetailModal({
               <div className="detail-section">
                 <p className="detail-label">Estado en tu biblioteca</p>
                 <div className="chip-row">
-                  {(['pendiente', 'empezado', 'terminado', 'sin_registrar'] as MediaStatus[])
+                  {(['pendiente', 'empezado', 'terminado', 'descartado', 'sin_registrar'] as MediaStatus[])
                     .filter((st) => st !== 'sin_registrar' || item.type === 'movie' || item.type === 'series')
                     .map((st) => (
                       <button
