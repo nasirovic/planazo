@@ -126,17 +126,132 @@ export function guessFieldMapping(headers: string[]): Record<string, ImportField
   return mapping;
 }
 
-export function parseRawKeepOrTextList(text: string, sourceName = 'Lista pegada'): ParsedImportData {
+function detectListTypeHeader(line: string): { type: MediaType; platform?: string } | null {
+  const clean = line.trim().replace(/:+$/, '').trim().toLowerCase();
+  if (/^(audiolibros?|audiobooks?|audible)$/.test(clean)) {
+    return { type: 'audiobook', platform: 'Audible' };
+  }
+  if (/^(games?|videojuegos?|juegos?)$/.test(clean)) {
+    return { type: 'game' };
+  }
+  if (/^(pel[ií]culas?|movies?|cine)$/.test(clean)) {
+    return { type: 'movie' };
+  }
+  if (/^series?$/.test(clean)) {
+    return { type: 'series' };
+  }
+  return null;
+}
+
+function detectYearSectionHeader(line: string): string | null {
+  const m = line.trim().match(/^(19\d{2}|20\d{2})(?:\s*\(([^)]+)\))?\s*:?$/);
+  if (!m) return null;
+  return m[2] ? `${m[1]} (${m[2].trim()})` : m[1];
+}
+
+function detectPlatformSectionHeader(line: string): { platform: string; note?: string } | null {
+  const trimmed = line.trim().replace(/:+$/, '').trim();
+  const m = trimmed.match(
+    /^(playstation(?:\s*[1-5])?|ps[1-5]|xbox(?:\s+series\s+[xs]|\s+one|\s+360)?|steam\s*deck|steam|pc|nintendo\s+switch(?:\s*2)?|switch|audible|storytel|kindle|netflix|hbo\s*max|max|filmin|prime\s+video|apple\s+tv\+?|disney\+?)(?:\s*\(([^)]+)\))?$/i
+  );
+  if (!m) return null;
+
+  const raw = m[1].toLowerCase().replace(/\s+/g, ' ').trim();
+  const canonicalMap: Record<string, string> = {
+    playstation: 'PlayStation',
+    'playstation 5': 'PS5',
+    'playstation 4': 'PS4',
+    ps5: 'PS5',
+    ps4: 'PS4',
+    ps3: 'PS3',
+    'xbox series x': 'Xbox Series X',
+    'xbox series s': 'Xbox Series S',
+    'xbox one': 'Xbox One',
+    xbox: 'Xbox',
+    'steam deck': 'Steam Deck',
+    steam: 'Steam',
+    pc: 'PC',
+    'nintendo switch': 'Nintendo Switch',
+    'nintendo switch 2': 'Nintendo Switch 2',
+    switch: 'Nintendo Switch',
+    audible: 'Audible',
+    storytel: 'Storytel',
+    kindle: 'Kindle',
+    netflix: 'Netflix',
+    'hbo max': 'Max',
+    max: 'Max',
+    filmin: 'Filmin',
+    'prime video': 'Prime Video',
+    'apple tv': 'Apple TV+',
+    'apple tv+': 'Apple TV+',
+    disney: 'Disney+',
+    'disney+': 'Disney+',
+  };
+
+  const platform = canonicalMap[raw] || m[1].trim();
+  const extra = m[2]?.trim();
+  return {
+    platform,
+    note: extra ? `${platform} (${extra})` : undefined,
+  };
+}
+
+export function parseRawKeepOrTextList(
+  text: string,
+  sourceName = 'Lista pegada',
+  hintType?: MediaType
+): ParsedImportData {
+  const trimmedAll = text.trim();
+
+  // Soportar JSON pegado directamente (array o exportación Planazo)
+  if ((trimmedAll.startsWith('{') && trimmedAll.endsWith('}')) || (trimmedAll.startsWith('[') && trimmedAll.endsWith(']'))) {
+    try {
+      const parsed = JSON.parse(trimmedAll);
+      const list: Record<string, unknown>[] = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.items)
+          ? parsed.items
+          : [];
+      if (list.length > 0) {
+        const headerSet = new Set<string>();
+        list.forEach((entry) => {
+          if (entry && typeof entry === 'object') {
+            Object.keys(entry).forEach((k) => {
+              if (k !== 'id' && k !== 'coverImage' && k !== 'isSample' && k !== 'posterTone') {
+                headerSet.add(k);
+              }
+            });
+          }
+        });
+        const headers = Array.from(headerSet);
+        const rows = list.map((entry) => {
+          const out: Record<string, string> = {};
+          headers.forEach((h) => {
+            const v = entry[h];
+            if (Array.isArray(v)) out[h] = v.join(', ');
+            else if (v && typeof v === 'object') out[h] = formatObjectField(v as Record<string, unknown>);
+            else out[h] = v === null || v === undefined ? '' : String(v);
+          });
+          return out;
+        });
+        return { sourceName, format: 'json', headers, rows };
+      }
+    } catch {
+      // Continuar como texto plano si no es JSON válido
+    }
+  }
+
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  // Detectar si parece CSV con delimitadores consistentes
+  // Detectar si parece CSV con delimitadores consistentes (nunca si empieza como lista numerada)
   if (lines.length >= 2) {
     const first = lines[0];
+    const looksNumbered = /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*\d+[.)]\s*/.test(first) || /^[-*•]\s+/.test(first);
     const sep = first.includes(';') ? ';' : first.includes('\t') ? '\t' : first.includes(',') ? ',' : null;
-    if (sep && first.split(sep).length >= 2 && lines[1].split(sep).length >= 2) {
+    if (!looksNumbered && sep && first.split(sep).length >= 2 && lines[1].split(sep).length >= 2) {
       const wb = XLSX.read(text, { type: 'string' });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
@@ -154,9 +269,44 @@ export function parseRawKeepOrTextList(text: string, sourceName = 'Lista pegada'
     }
   }
 
-  // Modo lista de Google Keep / líneas simples (soporta checkboxes [x], [ ], ✓, -, *, números, y plataforma/nota entre paréntesis o tras " - ")
+  // Modo lista de Google Keep / notas estructuradas:
+  // Reconoce encabezados de lista (audiolibros:, games:), años (2023 (desde octubre), 2024...),
+  // plataformas (PlayStation, Xbox Series X, Steam Deck, PC...), numeración con erratas (⁰⁰4.),
+  // autores entre paréntesis, marcadores (*), etiquetas de formato ("Libro"), checkboxes y notas.
+  let suggestedType: MediaType | undefined = hintType;
+  let suggestedPlatform: string | undefined;
+  let currentDate = '';
+  let currentPlatform = '';
+
   const rows: Record<string, string>[] = [];
   for (const rawLine of lines) {
+    const startsWithBulletOrNumber =
+      /^[-*•]?\s*\[[xX✓✔\s]?\]/.test(rawLine) ||
+      /^[✓✔☑☐]\s*/.test(rawLine) ||
+      /^[⁰¹²³⁴⁵⁶⁷⁸⁹]*\d+[.)]\s*/.test(rawLine) ||
+      /^[-*•]\s+/.test(rawLine);
+
+    if (!startsWithBulletOrNumber) {
+      const typeHeader = detectListTypeHeader(rawLine);
+      if (typeHeader) {
+        suggestedType = typeHeader.type;
+        if (typeHeader.platform) suggestedPlatform = typeHeader.platform;
+        continue;
+      }
+
+      const yearHeader = detectYearSectionHeader(rawLine);
+      if (yearHeader) {
+        currentDate = yearHeader;
+        continue;
+      }
+
+      const platformHeader = detectPlatformSectionHeader(rawLine);
+      if (platformHeader) {
+        currentPlatform = platformHeader.platform;
+        continue;
+      }
+    }
+
     let line = rawLine;
     let status = '';
 
@@ -167,12 +317,39 @@ export function parseRawKeepOrTextList(text: string, sourceName = 'Lista pegada'
       status = 'Pendiente';
       line = line.replace(/^[-*•]?\s*\[\s?\]\s*/, '').replace(/^☐\s*/, '');
     } else {
-      line = line.replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, '');
+      // Quitar superíndices accidentales antes del número (ej. "⁰⁰4. ") y numeración/viñetas
+      line = line
+        .replace(/^[⁰¹²³⁴⁵⁶⁷⁸⁹]+\s*/, '')
+        .replace(/^[-*•]\s+/, '')
+        .replace(/^\d+[.)]\s*/, '');
     }
 
-    let platform = '';
+    line = line.trim();
+    if (!line) continue;
+
+    let platform = currentPlatform;
+    let creator = '';
     let rating = '';
-    let notes = '';
+    const noteParts: string[] = [];
+
+    // Quitar superíndices finales accidentales (ej. "Biohazard¹")
+    line = line.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '').trim();
+
+    // Detectar marcador personal al final ("*" o ".*") y conservarlo en Notas
+    if (/\.?\*+\s*$/.test(line)) {
+      line = line.replace(/\.?\*+\s*$/, '').trim();
+      noteParts.push('Marcado con *');
+    }
+
+    // Detectar formato entre comillas al final (ej. "Libro", "Kindle")
+    const formatQuoteMatch = line.match(/\s+["“”'](libro|f[ií]sico|papel|kindle|ebook|digital)["“”']\s*$/i);
+    if (formatQuoteMatch) {
+      const rawFmt = formatQuoteMatch[1];
+      const fmt = rawFmt.charAt(0).toUpperCase() + rawFmt.slice(1).toLowerCase();
+      platform = fmt;
+      noteParts.push(`Formato: ${fmt}`);
+      line = line.replace(formatQuoteMatch[0], '').trim();
+    }
 
     // Extraer valoración tipo "9/10" o "(8.5/10)"
     const ratingMatch = line.match(/\b(\d{1,2}(?:[.,]\d)?)\s*\/\s*10\b/);
@@ -182,7 +359,9 @@ export function parseRawKeepOrTextList(text: string, sourceName = 'Lista pegada'
     }
 
     // Extraer plataforma común entre paréntesis o corchetes: (PS5), [Audible], (PC)
-    const platMatch = line.match(/[([](PS5|PS4|PC|Steam|Switch|Xbox|Audible|Storytel|Netflix|Max|HBO|Filmin|Prime Video|Apple TV\+?|Disney\+)[)\]]/i);
+    const platMatch = line.match(
+      /[([](PS5|PS4|PC|Steam\s*Deck|Steam|Switch|Xbox(?:\s+Series\s+[XS])?|Audible|Storytel|Netflix|Max|HBO|Filmin|Prime Video|Apple TV\+?|Disney\+)[)\]]/i
+    );
     if (platMatch) {
       platform = platMatch[1];
       line = line.replace(platMatch[0], '').trim();
@@ -192,26 +371,66 @@ export function parseRawKeepOrTextList(text: string, sourceName = 'Lista pegada'
     const noteSplit = line.split(/\s+[—|]\s+/);
     if (noteSplit.length > 1) {
       line = noteSplit[0].trim();
-      notes = noteSplit.slice(1).join(' · ').trim();
+      noteParts.push(noteSplit.slice(1).join(' · ').trim());
     }
 
-    line = line.replace(/[-–—,:;\s]+$/, '').trim();
+    // Normalizar sufijos (ng+) / (dlc) para que queden consistentes
+    if (/\(\s*ng\+\s*\)$/i.test(line)) {
+      line = line.replace(/\(\s*ng\+\s*\)$/i, '(NG+)');
+      noteParts.push('Nueva partida +');
+    } else if (/\(\s*dlc\s*\)$/i.test(line)) {
+      line = line.replace(/\(\s*dlc\s*\)$/i, '(DLC)');
+      noteParts.push('DLC / Expansión');
+    }
+
+    // Extraer autor entre paréntesis al final: "Título (Autor)" (sobre todo en audiolibros/libros)
+    const trailingParen = line.match(/\s*\(([^()]{3,80})\)\s*$/);
+    if (trailingParen) {
+      const inside = trailingParen[1].trim();
+      const isSpecialTag =
+        /^(ng\+|dlc|remake|remastered|director'?s?\s*cut|\d{4})$/i.test(inside) ||
+        /\d/.test(inside);
+      const looksLikeAuthor =
+        !isSpecialTag &&
+        (suggestedType === 'audiobook' || (inside.includes(' ') && /^[A-ZÁÉÍÓÚÑ]/.test(inside)));
+
+      if (looksLikeAuthor && suggestedType !== 'game') {
+        creator = inside;
+        line = line.slice(0, trailingParen.index).trim();
+      }
+    }
+
+    // Limpiar espacios sobrantes alrededor de ":" y puntuación colgante
+    line = line
+      .replace(/\s+:/g, ':')
+      .replace(/[-–—,:;\s]+$/, '')
+      .trim();
     if (!line) continue;
 
     rows.push({
       Título: line,
-      Estado: status,
+      Autor: creator,
       Plataforma: platform,
+      Fecha: currentDate,
+      Estado: status,
       Valoración: rating,
-      Notas: notes,
+      Notas: noteParts.join(' · '),
     });
   }
+
+  // Mostrar solo las columnas con datos (manteniendo siempre Título y Plataforma/Fecha si aplican)
+  const candidateHeaders = ['Título', 'Autor', 'Plataforma', 'Fecha', 'Estado', 'Valoración', 'Notas'];
+  const activeHeaders = candidateHeaders.filter(
+    (h) => h === 'Título' || rows.some((r) => Boolean(r[h]))
+  );
 
   return {
     sourceName,
     format: 'keep_text',
-    headers: ['Título', 'Estado', 'Plataforma', 'Valoración', 'Notas'],
+    headers: activeHeaders,
     rows,
+    suggestedType,
+    suggestedPlatform,
   };
 }
 
@@ -567,7 +786,7 @@ export function analyzeImportRows(
     }
   });
 
-  const seenIncoming = new Set<string>();
+  const seenIncoming = new Map<string, MediaItem>();
   const newItems: MediaItem[] = [];
   const merges: { existing: MediaItem; incoming: MediaItem; merged: MediaItem }[] = [];
   let skippedExact = 0;
@@ -581,18 +800,36 @@ export function analyzeImportRows(
     }
 
     const key = `${candidate.type}::${normalizeTitleKey(candidate.title)}`;
-    if (seenIncoming.has(key)) {
+    const prevIncoming = seenIncoming.get(key);
+    if (prevIncoming) {
+      // Si aparece en otra plataforma o año dentro de la misma lista, conservar el dato sin duplicar tarjeta
+      const extraBits: string[] = [];
+      if (candidate.platform && candidate.platform !== prevIncoming.platform) {
+        extraBits.push(candidate.platform);
+      }
+      if (candidate.dateCompleted && candidate.dateCompleted !== prevIncoming.dateCompleted) {
+        extraBits.push(candidate.dateCompleted);
+      }
+      if (extraBits.length > 0) {
+        const extraNote = `También registrado en ${extraBits.join(' · ')}`;
+        prevIncoming.notes = prevIncoming.notes
+          ? prevIncoming.notes.includes(extraNote)
+            ? prevIncoming.notes
+            : `${prevIncoming.notes}\n${extraNote}`
+          : extraNote;
+      }
       skippedExact++;
       continue;
     }
-    seenIncoming.add(key);
 
     const existing = existingMap.get(key);
     if (existing) {
       const merged = mergeMediaItems(existing, candidate);
+      seenIncoming.set(key, merged);
       const changed =
         merged.status !== existing.status ||
         merged.platform !== existing.platform ||
+        merged.creator !== existing.creator ||
         merged.personalRating !== existing.personalRating ||
         merged.notes !== existing.notes ||
         merged.dateCompleted !== existing.dateCompleted ||
@@ -603,6 +840,7 @@ export function analyzeImportRows(
         skippedExact++;
       }
     } else {
+      seenIncoming.set(key, candidate);
       newItems.push(candidate);
     }
   }

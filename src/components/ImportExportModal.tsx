@@ -56,20 +56,33 @@ export function ImportExportModal({
   const [importDefaultType, setImportDefaultType] = useState<MediaType>(defaultType);
   const [importDefaultStatus, setImportDefaultStatus] = useState<MediaStatus>('terminado');
   const [importDefaultPlatform, setImportDefaultPlatform] = useState('');
+  const [keepPresetHint, setKeepPresetHint] = useState<MediaType | undefined>(undefined);
   const [removeSamplesOnImport, setRemoveSamplesOnImport] = useState(false);
+  const [replaceLibraryOnImport, setReplaceLibraryOnImport] = useState(false);
   const [pastedText, setPastedText] = useState('');
   const [exportScope, setExportScope] = useState<MediaType | 'all'>('all');
   const [exportExcludeSamples, setExportExcludeSamples] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const effectiveBaseItems = useMemo(() => {
+    if (!parsed) return items;
+    if (replaceLibraryOnImport) {
+      return items.filter((it) => it.type !== importDefaultType);
+    }
+    if (removeSamplesOnImport) {
+      return items.filter((it) => !(it.isSample && it.type === importDefaultType));
+    }
+    return items;
+  }, [parsed, items, replaceLibraryOnImport, removeSamplesOnImport, importDefaultType]);
+
   const analysis = useMemo(() => {
     if (!parsed) return null;
-    return analyzeImportRows(parsed.rows, mapping, items, {
+    return analyzeImportRows(parsed.rows, mapping, effectiveBaseItems, {
       defaultType: importDefaultType,
       defaultStatus: importDefaultStatus,
       defaultPlatform: importDefaultPlatform,
     });
-  }, [parsed, mapping, items, importDefaultType, importDefaultStatus, importDefaultPlatform]);
+  }, [parsed, mapping, effectiveBaseItems, importDefaultType, importDefaultStatus, importDefaultPlatform]);
 
   if (!isOpen) return null;
 
@@ -77,6 +90,8 @@ export function ImportExportModal({
     setParsed(null);
     setMapping({});
     setError(null);
+    setReplaceLibraryOnImport(false);
+    setKeepPresetHint(undefined);
   };
 
   const handleFile = async (file: File) => {
@@ -109,10 +124,19 @@ export function ImportExportModal({
       setError('Pega primero tu lista de títulos (una línea por título o texto copiado de Keep).');
       return;
     }
-    const data = parseRawKeepOrTextList(pastedText, 'Lista pegada desde Keep / texto');
+    const data = parseRawKeepOrTextList(pastedText, 'Lista pegada desde Keep / texto', keepPresetHint);
     if (data.rows.length === 0) {
       setError('No se detectaron títulos válidos en el texto pegado.');
       return;
+    }
+    if (data.suggestedType) {
+      setImportDefaultType(data.suggestedType);
+      setImportDefaultStatus('terminado');
+      if (data.suggestedPlatform !== undefined) {
+        setImportDefaultPlatform(data.suggestedPlatform);
+      } else if (data.suggestedType === 'game') {
+        setImportDefaultPlatform('');
+      }
     }
     setParsed(data);
     setMapping(guessFieldMapping(data.headers));
@@ -120,10 +144,12 @@ export function ImportExportModal({
 
   const applyKeepPreset = (preset: 'games' | 'audiobooks') => {
     if (preset === 'games') {
+      setKeepPresetHint('game');
       setImportDefaultType('game');
       setImportDefaultStatus('terminado');
       setImportDefaultPlatform('');
     } else {
+      setKeepPresetHint('audiobook');
       setImportDefaultType('audiobook');
       setImportDefaultStatus('terminado');
       setImportDefaultPlatform('Audible');
@@ -132,17 +158,19 @@ export function ImportExportModal({
 
   const handleConfirmImport = () => {
     if (!analysis) return;
-    let baseItems = items;
+    let baseItems = effectiveBaseItems;
     let removedSamples = 0;
 
-    if (removeSamplesOnImport) {
+    if (!replaceLibraryOnImport && removeSamplesOnImport) {
       const importedTypes = new Set([
         ...analysis.newItems.map((i) => i.type),
         ...analysis.merges.map((m) => m.merged.type),
       ]);
-      const before = baseItems.length;
-      baseItems = baseItems.filter((it) => !(it.isSample && importedTypes.has(it.type)));
+      const before = items.length;
+      baseItems = items.filter((it) => !(it.isSample && importedTypes.has(it.type)));
       removedSamples = before - baseItems.length;
+    } else if (replaceLibraryOnImport) {
+      removedSamples = items.filter((it) => it.isSample && it.type === importDefaultType).length;
     }
 
     const { updatedItems, summary } = commitImportAnalysis(baseItems, analysis);
@@ -348,7 +376,7 @@ export function ImportExportModal({
               )}
 
               {/* Vista previa de las primeras filas */}
-              <p className="detail-label">Vista previa (primeras {Math.min(6, parsed.rows.length)} filas)</p>
+              <p className="detail-label">Vista previa (primeras {Math.min(10, parsed.rows.length)} filas)</p>
               <div className="preview-table-wrap" style={{ marginBottom: 16 }}>
                 <table className="preview-table">
                   <thead>
@@ -364,7 +392,7 @@ export function ImportExportModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {parsed.rows.slice(0, 6).map((row, idx) => (
+                    {parsed.rows.slice(0, 10).map((row, idx) => (
                       <tr key={idx}>
                         {parsed.headers.map((h) => (
                           <td key={h}>{row[h] || '—'}</td>
@@ -388,24 +416,48 @@ export function ImportExportModal({
                 </span>
               </div>
 
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  fontSize: '0.84rem',
-                  color: 'var(--text-secondary)',
-                  marginBottom: 18,
-                  cursor: 'pointer',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={removeSamplesOnImport}
-                  onChange={(e) => setRemoveSamplesOnImport(e.target.checked)}
-                />
-                <span>Quitar automáticamente los títulos de ejemplo de la biblioteca que voy a importar</span>
-              </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    fontSize: '0.84rem',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={removeSamplesOnImport || replaceLibraryOnImport}
+                    disabled={replaceLibraryOnImport}
+                    onChange={(e) => setRemoveSamplesOnImport(e.target.checked)}
+                  />
+                  <span>Quitar automáticamente los títulos de ejemplo de la biblioteca que voy a importar</span>
+                </label>
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    fontSize: '0.84rem',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    id="replace-library-checkbox"
+                    checked={replaceLibraryOnImport}
+                    onChange={(e) => setReplaceLibraryOnImport(e.target.checked)}
+                  />
+                  <span>
+                    Reemplazar todos los títulos actuales de esta biblioteca antes de importar (útil para limpiar una
+                    importación previa)
+                  </span>
+                </label>
+              </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
                 <button type="button" className="btn btn-ghost" onClick={resetReview}>

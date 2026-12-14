@@ -138,6 +138,8 @@ export interface ParsedImportData {
   format: 'csv' | 'excel' | 'json' | 'keep_json' | 'keep_text';
   headers: string[];
   rows: Record<string, string>[];
+  suggestedType?: MediaType;
+  suggestedPlatform?: string;
 }
 
 export interface ImportSummary {
