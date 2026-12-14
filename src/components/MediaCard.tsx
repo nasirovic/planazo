@@ -20,8 +20,11 @@ interface MediaCardProps {
 export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }: MediaCardProps) {
   const critic = getPrimaryCriticScore(item);
   const progress = getProgressSummary(item);
-  const isUnknownMovieOrSeries =
-    (item.type === 'movie' || item.type === 'series') && item.status === 'sin_registrar';
+  const showQuickRegister =
+    Boolean(item.isDiscovery) ||
+    ((item.type === 'movie' || item.type === 'series') && item.status === 'sin_registrar');
+  const doneLabel =
+    item.type === 'game' ? 'Ya lo jugué' : item.type === 'audiobook' ? 'Ya lo escuché' : 'Ya la vi';
 
   return (
     <article className="media-card">
@@ -35,10 +38,12 @@ export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }
         <PosterArt item={item} />
 
         <div className="poster-overlay-top">
-          <span className={`status-badge ${item.status}`}>
-            {item.status === 'terminado' && item.type === 'movie'
-              ? 'Vista'
-              : STATUS_LABELS[item.status]}
+          <span className={`status-badge ${item.isDiscovery ? 'sin_registrar' : item.status}`}>
+            {item.isDiscovery
+              ? 'Descubrir'
+              : item.status === 'terminado' && item.type === 'movie'
+                ? 'Vista'
+                : STATUS_LABELS[item.status]}
           </span>
           {item.isSample && <span className="poster-sample-pill">Ejemplo</span>}
         </div>
@@ -109,22 +114,22 @@ export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }
 
         <div className="media-card-progress-text">{progress.label}</div>
 
-        {isUnknownMovieOrSeries && (
+        {showQuickRegister && (
           <div className="card-quick-triage" aria-label="Registrar historial en un toque">
             <button
               type="button"
               className="triage-btn"
               onClick={() => onQuickAction(item, 'seen')}
-              title="Marcar como ya vista"
+              title={`Marcar como «${doneLabel}»`}
             >
               <Check size={12} />
-              <span>Ya la vi</span>
+              <span>{doneLabel}</span>
             </button>
             <button
               type="button"
               className="triage-btn love"
               onClick={() => onQuickAction(item, 'liked')}
-              title="Marcar como vista y que te gustó"
+              title="Registrar como completada y que te gustó"
             >
               <Heart size={12} />
               <span>Me gustó</span>
@@ -133,7 +138,7 @@ export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }
               type="button"
               className="triage-btn save"
               onClick={() => onQuickAction(item, 'save')}
-              title="Guardar en pendientes"
+              title="Guardar en pendientes de tu biblioteca"
             >
               <BookmarkPlus size={12} />
               <span>Guardar</span>

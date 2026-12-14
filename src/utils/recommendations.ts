@@ -170,8 +170,11 @@ export function scoreItemForContext(
     score -= 90;
   }
 
-  // Impulso natural si ya está empezado o guardado en pendientes
-  if (item.status === 'empezado') {
+  // Impulso natural si ya está empezado o guardado en tu propia biblioteca
+  if (item.isDiscovery) {
+    score += 4;
+    fitTags.push('Sugerencia editorial');
+  } else if (item.status === 'empezado') {
     score += 18;
     fitTags.push('Ya empezado');
     reasons.push('Ya la tienes en marcha en tu biblioteca, perfecta para retomarla sin perder el hilo.');
@@ -281,6 +284,12 @@ export function scoreItemForContext(
   if ((item.type === 'movie' || item.type === 'series') && item.status === 'sin_registrar') {
     reasons.push(
       'Todavía no aparece registrada en tu historial: si ya la viste, puedes marcarla en un toque y paso a la siguiente propuesta.'
+    );
+  } else if (item.isDiscovery) {
+    reasons.push(
+      item.type === 'game'
+        ? 'No figura en tu lista de juegos registrados: puedes marcarlo como jugado o guardarlo en pendientes en un toque.'
+        : 'No figura en tu lista de audiolibros registrados: puedes marcarlo como escuchado o guardarlo en pendientes en un toque.'
     );
   }
 

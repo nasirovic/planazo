@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { RotateCcw, Trash2, X } from 'lucide-react';
-import type { TasteProfile } from '../types/media';
+import { MEDIA_TYPE_META } from '../data/sampleCatalog';
+import type { MediaType, TasteProfile } from '../types/media';
 
 interface TasteProfileModalProps {
   isOpen: boolean;
   profile: TasteProfile;
   sampleCount: number;
+  counts: Record<MediaType, number>;
   onClose: () => void;
   onSave: (profile: TasteProfile) => void;
   onClearSamples: () => void;
   onRestoreSamples: () => void;
+  onClearLibrary: (type: MediaType) => void;
   onResetAll: () => void;
 }
 
@@ -17,10 +20,12 @@ export function TasteProfileModal({
   isOpen,
   profile,
   sampleCount,
+  counts,
   onClose,
   onSave,
   onClearSamples,
   onRestoreSamples,
+  onClearLibrary,
   onResetAll,
 }: TasteProfileModalProps) {
   const [genresText, setGenresText] = useState('');
@@ -31,6 +36,7 @@ export function TasteProfileModal({
   const [preferFA, setPreferFA] = useState(true);
   const [preferImdb, setPreferImdb] = useState(true);
   const [customNote, setCustomNote] = useState('');
+  const [confirmClearType, setConfirmClearType] = useState<MediaType | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -42,6 +48,7 @@ export function TasteProfileModal({
     setPreferFA(profile.preferHighFilmAffinityForMovies);
     setPreferImdb(profile.preferHighImdbForSeries);
     setCustomNote(profile.customNote);
+    setConfirmClearType(null);
   }, [isOpen, profile]);
 
   if (!isOpen) return null;
@@ -164,7 +171,68 @@ export function TasteProfileModal({
           </div>
 
           <div className="detail-section">
-            <p className="detail-label">Gestión de datos y catálogo de ejemplo</p>
+            <p className="detail-label">Vaciar una biblioteca concreta (sin tocar las demás)</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {(['movie', 'series', 'game', 'audiobook'] as MediaType[]).map((tp) => {
+                const count = counts[tp];
+                const label = MEDIA_TYPE_META[tp].plural;
+                if (confirmClearType === tp) {
+                  return (
+                    <div
+                      key={tp}
+                      style={{
+                        display: 'inline-flex',
+                        gap: 6,
+                        alignItems: 'center',
+                        padding: '4px 8px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'rgba(217,30,42,0.14)',
+                        border: '1px solid rgba(217,30,42,0.45)',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.78rem', color: '#ffb4b9' }}>
+                        ¿Vaciar {count} {label.toLowerCase()}?
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => {
+                          onClearLibrary(tp);
+                          setConfirmClearType(null);
+                        }}
+                      >
+                        Sí, vaciar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setConfirmClearType(null)}
+                      >
+                        No
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <button
+                    key={tp}
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={count === 0}
+                    onClick={() => setConfirmClearType(tp)}
+                  >
+                    <Trash2 size={13} />
+                    <span>
+                      Vaciar {label} ({count})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="detail-section">
+            <p className="detail-label">Gestión de ejemplos y reinicio</p>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               {sampleCount > 0 ? (
                 <button

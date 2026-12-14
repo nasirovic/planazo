@@ -18,6 +18,7 @@ import { ItemFormModal } from './components/ItemFormModal';
 import { MediaCard } from './components/MediaCard';
 import { Navbar } from './components/Navbar';
 import { TasteProfileModal } from './components/TasteProfileModal';
+import { DISCOVERY_CATALOG } from './data/discoveryCatalog';
 import { MEDIA_TYPE_META, SAMPLE_CATALOG } from './data/sampleCatalog';
 import type {
   ActiveView,
@@ -30,6 +31,7 @@ import type {
   TasteProfile,
   TimeWindowId,
 } from './types/media';
+import { normalizeTitleKey } from './utils/importer';
 import {
   applyLibraryFilters,
   getTonightRecommendations,
@@ -66,6 +68,7 @@ export function App() {
   const [tasteProfile, setTasteProfile] = useState<TasteProfile>(() => loadTasteProfile());
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => loadBannerDismissed());
+  const [confirmClearView, setConfirmClearView] = useState<MediaType | null>(null);
 
   // Estado del selector principal «¿Qué veo, juego o escucho ahora?»
   const [heroMood, setHeroMood] = useState<MoodId>('cualquiera');
@@ -132,29 +135,60 @@ export function App() {
   );
 
   const sampleCount = useMemo(() => items.filter((i) => i.isSample).length, [items]);
-  const selectedItem = useMemo(
-    () => (selectedId ? items.find((i) => i.id === selectedId) || null : null),
-    [items, selectedId]
+
+  // Motor de descubrimiento independiente: siempre disponible aunque quites los ejemplos,
+  // excluyendo automáticamente cualquier obra que ya exista en tus bibliotecas reales.
+  const discoveryCandidates = useMemo(() => {
+    const ownedKeys = new Set<string>();
+    items.forEach((it) => {
+      ownedKeys.add(`${it.type}::${normalizeTitleKey(it.title)}`);
+      if (it.originalTitle) {
+        ownedKeys.add(`${it.type}::${normalizeTitleKey(it.originalTitle)}`);
+      }
+    });
+    return DISCOVERY_CATALOG.filter((cand) => {
+      const k1 = `${cand.type}::${normalizeTitleKey(cand.title)}`;
+      const k2 = cand.originalTitle ? `${cand.type}::${normalizeTitleKey(cand.originalTitle)}` : null;
+      return !ownedKeys.has(k1) && (!k2 || !ownedKeys.has(k2));
+    });
+  }, [items]);
+
+  const recommendationPool = useMemo(
+    () => [...items, ...discoveryCandidates],
+    [items, discoveryCandidates]
   );
 
-  // Recomendaciones para «Plan de esta noche»
+  const selectedItem = useMemo(() => {
+    if (!selectedId) return null;
+    return (
+      items.find((i) => i.id === selectedId) ||
+      discoveryCandidates.find((i) => i.id === selectedId) ||
+      null
+    );
+  }, [items, discoveryCandidates, selectedId]);
+
+  // Recomendaciones para «Plan de esta noche» (prioriza tus empezados/pendientes y completa con descubrimiento)
   const rankedTonight = useMemo(
-    () => getTonightRecommendations(items, tasteProfile, heroMood, heroTime, heroType),
-    [items, tasteProfile, heroMood, heroTime, heroType]
+    () => getTonightRecommendations(recommendationPool, tasteProfile, heroMood, heroTime, heroType),
+    [recommendationPool, tasteProfile, heroMood, heroTime, heroType]
   );
 
   const activeRecommendation = useMemo(() => {
     if (surpriseItemId) {
       const found = rankedTonight.find((r) => r.item.id === surpriseItemId);
       if (found) return found;
-      const anyFound = getTonightRecommendations(items, tasteProfile, heroMood, heroTime, 'all').find(
-        (r) => r.item.id === surpriseItemId
-      );
+      const anyFound = getTonightRecommendations(
+        recommendationPool,
+        tasteProfile,
+        heroMood,
+        heroTime,
+        'all'
+      ).find((r) => r.item.id === surpriseItemId);
       if (anyFound) return anyFound;
     }
     if (rankedTonight.length === 0) return null;
     return rankedTonight[altIndex % rankedTonight.length];
-  }, [rankedTonight, altIndex, surpriseItemId, items, tasteProfile, heroMood, heroTime]);
+  }, [rankedTonight, altIndex, surpriseItemId, recommendationPool, tasteProfile, heroMood, heroTime]);
 
   const triggerShuffleAnimation = (callback: () => void) => {
     setIsShuffling(true);
@@ -174,7 +208,7 @@ export function App() {
 
   const handleSurprisePick = () => {
     const pick = pickSurpriseRecommendation(
-      items,
+      recommendationPool,
       tasteProfile,
       heroMood,
       heroTime,
@@ -239,7 +273,9 @@ export function App() {
   const unknownShowcase = useMemo(
     () =>
       getTonightRecommendations(
-        items.filter((i) => (i.type === 'movie' || i.type === 'series') && i.status === 'sin_registrar'),
+        recommendationPool.filter(
+          (i) => (i.type === 'movie' || i.type === 'series') && i.status === 'sin_registrar'
+        ),
         tasteProfile,
         'cualquiera',
         'cualquiera',
@@ -247,39 +283,98 @@ export function App() {
       )
         .slice(0, 6)
         .map((r) => r.item),
-    [items, tasteProfile]
+    [recommendationPool, tasteProfile]
   );
 
-  // Acciones CRUD y registro en 1 toque
+  const discoveryForActiveView = useMemo(() => {
+    if (activeView === 'home') return [];
+    return getTonightRecommendations(
+      discoveryCandidates.filter((i) => i.type === activeView),
+      tasteProfile,
+      'cualquiera',
+      'cualquiera',
+      activeView
+    )
+      .slice(0, 8)
+      .map((r) => r.item);
+  }, [activeView, discoveryCandidates, tasteProfile]);
+
+  // Acciones CRUD y registro en 1 toque (también promueve sugerencias de descubrimiento a tu biblioteca real)
   const handleQuickAction = (item: MediaItem, action: 'seen' | 'liked' | 'save') => {
     const today = new Date().toISOString().slice(0, 10);
-    setItems((prev) =>
-      prev.map((it) => {
-        if (it.id !== item.id) return it;
-        if (action === 'seen') {
-          return { ...it, status: 'terminado', dateCompleted: today, isSample: false };
-        }
-        if (action === 'liked') {
-          return {
-            ...it,
-            status: 'terminado',
-            liked: true,
-            personalRating: it.personalRating ?? 8.5,
-            dateCompleted: today,
-            isSample: false,
-          };
-        }
-        return { ...it, status: 'pendiente', isSample: false };
-      })
-    );
+    const applyPatch = (base: MediaItem): MediaItem => {
+      const cleaned: MediaItem = {
+        ...base,
+        isSample: false,
+        isDiscovery: false,
+      };
+      if (action === 'seen') {
+        return {
+          ...cleaned,
+          status: 'terminado',
+          dateCompleted: cleaned.dateCompleted || today,
+          gameProgress: cleaned.type === 'game' ? { ...cleaned.gameProgress, percent: 100 } : cleaned.gameProgress,
+        };
+      }
+      if (action === 'liked') {
+        return {
+          ...cleaned,
+          status: 'terminado',
+          liked: true,
+          personalRating: cleaned.personalRating ?? 8.5,
+          dateCompleted: cleaned.dateCompleted || today,
+          gameProgress: cleaned.type === 'game' ? { ...cleaned.gameProgress, percent: 100 } : cleaned.gameProgress,
+        };
+      }
+      return { ...cleaned, status: 'pendiente' };
+    };
 
-    if (action === 'seen') notify(`Marcada como vista: ${item.title}`);
-    if (action === 'liked') notify(`Guardada como vista y favorita: ${item.title}`);
-    if (action === 'save') notify(`Añadida a pendientes: ${item.title}`);
+    const isInLibrary = items.some((it) => it.id === item.id);
+    if (isInLibrary) {
+      setItems((prev) => prev.map((it) => (it.id === item.id ? applyPatch(it) : it)));
+    } else {
+      const promotedId = `lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const promoted = applyPatch({ ...item, id: promotedId, dateAdded: today });
+      setItems((prev) => [promoted, ...prev]);
+      if (selectedId === item.id) {
+        setSelectedId(promotedId);
+      }
+    }
+
+    if (action === 'seen') {
+      const verb =
+        item.type === 'game'
+          ? 'Marcado como jugado'
+          : item.type === 'audiobook'
+            ? 'Marcado como escuchado'
+            : 'Marcada como vista';
+      notify(`${verb}: ${item.title}`);
+    } else if (action === 'liked') {
+      notify(`Guardada como completada y favorita: ${item.title}`);
+    } else {
+      notify(`Añadida a pendientes: ${item.title}`);
+    }
   };
 
   const handleUpdateItem = (updated: MediaItem) => {
-    setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+    const exists = items.some((it) => it.id === updated.id);
+    if (exists) {
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+    } else {
+      const promotedId = `lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const promoted: MediaItem = {
+        ...updated,
+        id: promotedId,
+        isSample: false,
+        isDiscovery: false,
+        dateAdded: new Date().toISOString().slice(0, 10),
+      };
+      setItems((prev) => [promoted, ...prev]);
+      if (selectedId === updated.id) {
+        setSelectedId(promotedId);
+      }
+      notify(`Añadido a tu biblioteca: ${promoted.title}`);
+    }
   };
 
   const handleSaveForm = (saved: MediaItem, isEdit: boolean) => {
@@ -311,21 +406,40 @@ export function App() {
     notify(`Importación lista: ${parts.join(' · ')}`);
   };
 
+  const handleClearLibrary = (type: MediaType) => {
+    const removedCount = items.filter((i) => i.type === type).length;
+    if (removedCount === 0) return;
+    setItems((prev) => prev.filter((i) => i.type !== type));
+    setConfirmClearView(null);
+    notify(
+      `Biblioteca de ${MEDIA_TYPE_META[type].plural} vaciada (${removedCount} eliminados; el resto sigue intacto)`
+    );
+  };
+
   const handleClearSamples = () => {
     const kept = items.filter((i) => !i.isSample);
     setItems(kept);
-    notify('Catálogo de ejemplo retirado (tus títulos personales se conservan)');
+    notify('Ejemplos retirados (el recomendador sigue activo con sugerencias editoriales)');
   };
 
   const handleRestoreSamples = () => {
     setItems((prev) => {
       const existingIds = new Set(prev.map((i) => i.id));
-      const toAdd = SAMPLE_CATALOG.filter((s) => !existingIds.has(s.id));
+      const existingKeys = new Set<string>();
+      prev.forEach((it) => {
+        existingKeys.add(`${it.type}::${normalizeTitleKey(it.title)}`);
+        if (it.originalTitle) existingKeys.add(`${it.type}::${normalizeTitleKey(it.originalTitle)}`);
+      });
+      const toAdd = SAMPLE_CATALOG.filter((s) => {
+        const k1 = `${s.type}::${normalizeTitleKey(s.title)}`;
+        const k2 = s.originalTitle ? `${s.type}::${normalizeTitleKey(s.originalTitle)}` : null;
+        return !existingIds.has(s.id) && !existingKeys.has(k1) && (!k2 || !existingKeys.has(k2));
+      });
       return [...prev, ...toAdd];
     });
     setBannerDismissed(false);
     saveBannerDismissed(false);
-    notify('Catálogo de ejemplo restaurado');
+    notify('Catálogo de ejemplo restaurado sin duplicar tus títulos');
   };
 
   const handleResetAll = () => {
@@ -344,7 +458,14 @@ export function App() {
 
   const handleSurpriseFromFilters = () => {
     const candidates = filteredItems.filter((i) => i.status !== 'terminado');
-    const pool = candidates.length > 0 ? candidates : filteredItems;
+    const pool =
+      candidates.length > 0
+        ? candidates
+        : filteredItems.length > 0
+          ? filteredItems
+          : activeView === 'home'
+            ? discoveryCandidates
+            : discoveryForActiveView;
     if (pool.length === 0) return;
     const chosen = pool[Math.floor(Math.random() * Math.min(pool.length, 8))];
     setSelectedId(chosen.id);
@@ -353,6 +474,7 @@ export function App() {
 
   const handleSelectView = (view: ActiveView) => {
     setActiveView(view);
+    setConfirmClearView(null);
     setFilters((prev) => ({
       ...prev,
       type: view === 'home' ? 'all' : view,
@@ -673,7 +795,52 @@ export function App() {
                 </h1>
               </div>
 
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                {viewItemsBase.length > 0 &&
+                  (confirmClearView === activeView ? (
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '4px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'rgba(217,30,42,0.14)',
+                        border: '1px solid rgba(217,30,42,0.45)',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.8rem', color: '#ffb4b9' }}>
+                        ¿Vaciar {viewItemsBase.length} {MEDIA_TYPE_META[activeView].plural.toLowerCase()}?
+                      </span>
+                      <button
+                        type="button"
+                        id="confirm-clear-library-btn"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => handleClearLibrary(activeView)}
+                      >
+                        Sí, vaciar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setConfirmClearView(null)}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      id="clear-library-btn"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => setConfirmClearView(activeView)}
+                      title={`Vaciar solo ${MEDIA_TYPE_META[activeView].plural} sin tocar el resto de bibliotecas`}
+                    >
+                      <Trash2 size={14} />
+                      <span>Vaciar {MEDIA_TYPE_META[activeView].plural}</span>
+                    </button>
+                  ))}
+
                 <button type="button" className="btn btn-sm" onClick={() => setImportOpen(true)}>
                   <Upload size={14} />
                   <span>
@@ -764,8 +931,8 @@ export function App() {
               <div className="empty-state">
                 <h3>Esta vista de {MEDIA_TYPE_META[activeView].plural.toLowerCase()} está vacía</h3>
                 <p>
-                  Añade títulos manualmente, importa una lista desde CSV, Excel, JSON o Google Keep, o limpia
-                  los filtros activos.
+                  Añade títulos manualmente, importa una lista desde CSV, Excel, JSON o Google Keep, o empieza
+                  marcando sugerencias de abajo en un toque.
                 </p>
                 <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <button
@@ -785,6 +952,41 @@ export function App() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {/* Sugerencias curadas fuera de la biblioteca del usuario */}
+            {discoveryForActiveView.length > 0 && (
+              <section
+                className="section-block"
+                style={{ marginTop: 42 }}
+                aria-labelledby="heading-library-discover"
+              >
+                <div className="section-header">
+                  <div>
+                    <p className="section-kicker">
+                      Motor de descubrimiento · Excluye automáticamente lo que ya tienes registrado
+                    </p>
+                    <h2 id="heading-library-discover" className="section-title">
+                      Sugerencias para descubrir en {MEDIA_TYPE_META[activeView].plural.toLowerCase()}
+                    </h2>
+                    <p className="section-desc">
+                      Marca en un toque si ya las conoces, si te gustaron o guárdalas en tus pendientes para
+                      añadirlas a tu biblioteca real.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="media-grid">
+                  {discoveryForActiveView.map((item) => (
+                    <MediaCard
+                      key={item.id}
+                      item={item}
+                      onSelect={(it) => setSelectedId(it.id)}
+                      onQuickAction={handleQuickAction}
+                    />
+                  ))}
+                </div>
+              </section>
             )}
           </div>
         </main>
@@ -841,6 +1043,7 @@ export function App() {
         isOpen={tasteOpen}
         profile={tasteProfile}
         sampleCount={sampleCount}
+        counts={counts}
         onClose={() => setTasteOpen(false)}
         onSave={(next) => {
           setTasteProfile(next);
@@ -848,6 +1051,7 @@ export function App() {
         }}
         onClearSamples={handleClearSamples}
         onRestoreSamples={handleRestoreSamples}
+        onClearLibrary={handleClearLibrary}
         onResetAll={handleResetAll}
       />
 

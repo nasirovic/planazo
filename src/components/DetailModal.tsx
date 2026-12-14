@@ -46,13 +46,24 @@ export function DetailModal({
 
   const progress = getProgressSummary(item);
   const typeMeta = MEDIA_TYPE_META[item.type];
-  const isUnknownWatch = (item.type === 'movie' || item.type === 'series') && item.status === 'sin_registrar';
+  const showQuickRegister =
+    Boolean(item.isDiscovery) ||
+    ((item.type === 'movie' || item.type === 'series') && item.status === 'sin_registrar');
+  const doneLabel =
+    item.type === 'game' ? 'Ya lo jugué' : item.type === 'audiobook' ? 'Ya lo escuché' : 'Ya la vi';
+  const likedLabel =
+    item.type === 'game'
+      ? 'Lo jugué y me gustó'
+      : item.type === 'audiobook'
+        ? 'Lo escuché y me gustó'
+        : 'La vi y me gustó';
 
   const commitPatch = (patch: Partial<MediaItem>) => {
     onUpdate({
       ...item,
       ...patch,
       isSample: false, // Al modificar o registrar progreso pasa a tu biblioteca personal
+      isDiscovery: false,
     });
   };
 
@@ -98,17 +109,24 @@ export function DetailModal({
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="tag-pill">{typeMeta.label}</span>
-            <span className={`status-badge ${item.status}`}>
-              {item.status === 'terminado' && item.type === 'movie' ? 'Vista' : STATUS_LABELS[item.status]}
+            <span className={`status-badge ${item.isDiscovery ? 'sin_registrar' : item.status}`}>
+              {item.isDiscovery
+                ? 'Sugerencia'
+                : item.status === 'terminado' && item.type === 'movie'
+                  ? 'Vista'
+                  : STATUS_LABELS[item.status]}
             </span>
             {item.isSample && <span className="sample-tag">Contenido de ejemplo</span>}
+            {item.isDiscovery && <span className="sample-tag">Sugerencia para descubrir</span>}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button type="button" className="btn btn-sm" onClick={() => onEdit(item)}>
-              <Edit3 size={14} />
-              <span>Editar</span>
-            </button>
+            {!item.isDiscovery && (
+              <button type="button" className="btn btn-sm" onClick={() => onEdit(item)}>
+                <Edit3 size={14} />
+                <span>Editar</span>
+              </button>
+            )}
             <button
               type="button"
               id="detail-modal-close"
@@ -236,10 +254,14 @@ export function DetailModal({
                 </div>
               )}
 
-              {/* Acción rápida si es película/serie sin historial */}
-              {isUnknownWatch && (
+              {/* Acción rápida si es sugerencia o película/serie sin historial */}
+              {showQuickRegister && (
                 <div className="detail-section">
-                  <p className="detail-label">Historial desconocido · Registro en un toque</p>
+                  <p className="detail-label">
+                    {item.isDiscovery
+                      ? 'Sugerencia fuera de tu biblioteca · Registro en un toque'
+                      : 'Historial desconocido · Registro en un toque'}
+                  </p>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       type="button"
@@ -247,7 +269,7 @@ export function DetailModal({
                       onClick={() => onQuickAction(item, 'seen')}
                     >
                       <Check size={14} />
-                      <span>Ya la vi</span>
+                      <span>{doneLabel}</span>
                     </button>
                     <button
                       type="button"
@@ -255,7 +277,7 @@ export function DetailModal({
                       onClick={() => onQuickAction(item, 'liked')}
                     >
                       <Heart size={14} />
-                      <span>La vi y me gustó</span>
+                      <span>{likedLabel}</span>
                     </button>
                     <button
                       type="button"
@@ -526,7 +548,7 @@ export function DetailModal({
                     Guardar nota
                   </button>
 
-                  {!confirmDelete ? (
+                  {!item.isDiscovery && (!confirmDelete ? (
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
@@ -553,7 +575,7 @@ export function DetailModal({
                         Cancelar
                       </button>
                     </div>
-                  )}
+                  ))}
                 </div>
               </div>
             </div>

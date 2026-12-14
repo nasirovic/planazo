@@ -52,8 +52,17 @@ export function HeroTonight({
 }: HeroTonightProps) {
   const recItem = recommendation?.item ?? null;
   const critic = recItem ? getPrimaryCriticScore(recItem) : null;
-  const isUnknownWatch =
-    recItem && (recItem.type === 'movie' || recItem.type === 'series') && recItem.status === 'sin_registrar';
+  const showQuickRegister = Boolean(
+    recItem &&
+      (recItem.isDiscovery ||
+        ((recItem.type === 'movie' || recItem.type === 'series') && recItem.status === 'sin_registrar'))
+  );
+  const doneLabel =
+    recItem?.type === 'game'
+      ? 'Ya lo jugué'
+      : recItem?.type === 'audiobook'
+        ? 'Ya lo escuché'
+        : 'Ya la vi';
 
   const typeChips: { id: MediaType | 'all'; label: string; icon?: React.ReactNode }[] = [
     { id: 'all', label: 'Todo' },
@@ -189,6 +198,14 @@ export function HeroTonight({
                     Ejemplo
                   </span>
                 )}
+                {!recItem.isSample && recItem.isDiscovery && (
+                  <span
+                    className="poster-sample-pill"
+                    style={{ position: 'absolute', top: 10, left: 10 }}
+                  >
+                    Sugerencia
+                  </span>
+                )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -256,24 +273,28 @@ export function HeroTonight({
                   </button>
                 </div>
 
-                {isUnknownWatch && (
+                {showQuickRegister && (
                   <div className="quick-unknown-strip">
-                    <span className="quick-unknown-label">Sin historial · ¿La conoces?</span>
+                    <span className="quick-unknown-label">
+                      {recItem.type === 'game' || recItem.type === 'audiobook'
+                        ? 'Fuera de tus listas · ¿La conoces?'
+                        : 'Sin historial · ¿La conoces?'}
+                    </span>
                     <div className="quick-unknown-btns">
                       <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() => onQuickAction(recItem, 'seen')}
-                        title="Marcar como vista y mostrar otra sugerencia"
+                        title={`Marcar como «${doneLabel}» y mostrar otra sugerencia`}
                       >
                         <Check size={13} />
-                        <span>Ya la vi</span>
+                        <span>{doneLabel}</span>
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() => onQuickAction(recItem, 'liked')}
-                        title="Marcar vista y que te gustó"
+                        title="Registrar como completada y que te gustó"
                       >
                         <Heart size={13} />
                         <span>Me gustó</span>
@@ -282,7 +303,7 @@ export function HeroTonight({
                         type="button"
                         className="btn btn-sm"
                         onClick={() => onQuickAction(recItem, 'save')}
-                        title="Guardar en pendientes"
+                        title="Guardar en pendientes de tu biblioteca"
                       >
                         <BookmarkPlus size={13} />
                         <span>Guardar</span>

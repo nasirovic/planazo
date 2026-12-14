@@ -79,6 +79,8 @@ export interface MediaItem {
   audiobookProgress?: AudiobookProgress;
   /** Indica claramente si proviene del catálogo de ejemplo inicial */
   isSample?: boolean;
+  /** Sugerencia del motor de descubrimiento aún no añadida a las bibliotecas del usuario */
+  isDiscovery?: boolean;
 }
 
 export interface TasteProfile {
