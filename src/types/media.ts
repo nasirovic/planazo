@@ -67,9 +67,13 @@ export interface MediaItem {
   /** Nota verificada de FilmAffinity (solo si se conoce con alta confianza, nunca inventada) */
   filmAffinityScore?: number | null;
   filmAffinityVerified?: boolean;
+  /** Enlace directo opcional a la ficha de FilmAffinity */
+  filmAffinityUrl?: string;
   /** Nota verificada de IMDb (referencia principal para series, solo si se conoce con alta confianza) */
   imdbScore?: number | null;
   imdbVerified?: boolean;
+  /** Enlace directo opcional a la ficha de IMDb */
+  imdbUrl?: string;
   notes?: string;
   dateAdded: string; // ISO date
   dateCompleted?: string;

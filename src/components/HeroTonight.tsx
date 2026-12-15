@@ -4,6 +4,7 @@ import {
   Check,
   Clock,
   Dices,
+  ExternalLink,
   Film,
   Gamepad2,
   Headphones,
@@ -15,7 +16,13 @@ import {
 } from 'lucide-react';
 import { MEDIA_TYPE_META, MOOD_OPTIONS, TIME_OPTIONS } from '../data/sampleCatalog';
 import type { MediaItem, MediaType, MoodId, RecommendationResult, TimeWindowId } from '../types/media';
-import { formatDuration, formatScoreEs, getEffectiveSessionMinutes, getPrimaryCriticScore } from '../utils/recommendations';
+import {
+  formatDuration,
+  formatScoreEs,
+  getCriticReferenceLink,
+  getEffectiveSessionMinutes,
+  getPrimaryCriticScore,
+} from '../utils/recommendations';
 import { PosterArt } from './PosterArt';
 
 interface HeroTonightProps {
@@ -53,6 +60,7 @@ export function HeroTonight({
 }: HeroTonightProps) {
   const recItem = recommendation?.item ?? null;
   const critic = recItem ? getPrimaryCriticScore(recItem) : null;
+  const refLink = recItem ? getCriticReferenceLink(recItem) : null;
   const showQuickRegister = Boolean(
     recItem &&
       (recItem.isDiscovery ||
@@ -217,14 +225,28 @@ export function HeroTonight({
                   </span>
 
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                    {critic && (
-                      <span
-                        className={`score-badge ${critic.shortSource === 'FA' ? 'score-fa' : 'score-imdb'}`}
-                        title={`Nota verificada en ${critic.source}`}
-                      >
-                        {critic.shortSource} {formatScoreEs(critic.score)}
-                      </span>
-                    )}
+                    {critic &&
+                      (refLink ? (
+                        <a
+                          href={refLink.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`score-badge ${critic.shortSource === 'FA' ? 'score-fa' : 'score-imdb'}`}
+                          title={`Abrir en ${refLink.source} (nota verificada: ${formatScoreEs(critic.score)})`}
+                        >
+                          <span>
+                            {critic.shortSource} {formatScoreEs(critic.score)}
+                          </span>
+                          <ExternalLink size={10} />
+                        </a>
+                      ) : (
+                        <span
+                          className={`score-badge ${critic.shortSource === 'FA' ? 'score-fa' : 'score-imdb'}`}
+                          title={`Nota verificada en ${critic.source}`}
+                        >
+                          {critic.shortSource} {formatScoreEs(critic.score)}
+                        </span>
+                      ))}
                     <span className="tag-pill">{MEDIA_TYPE_META[recItem.type].label}</span>
                   </div>
                 </div>
@@ -262,6 +284,20 @@ export function HeroTonight({
                     <Info size={14} />
                     <span>Ver ficha</span>
                   </button>
+
+                  {refLink && (
+                    <a
+                      href={refLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      id="tonight-external-ref"
+                      className={`btn btn-sm ${refLink.shortSource === 'FA' ? 'btn-ref-fa' : 'btn-ref-imdb'}`}
+                      title={`Abrir «${recItem.title}» en ${refLink.source}`}
+                    >
+                      <span>{refLink.source}</span>
+                      <ExternalLink size={13} />
+                    </a>
+                  )}
 
                   <button
                     type="button"

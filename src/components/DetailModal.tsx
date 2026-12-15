@@ -4,6 +4,7 @@ import {
   BookmarkPlus,
   Check,
   Edit3,
+  ExternalLink,
   Heart,
   Minus,
   Plus,
@@ -13,7 +14,12 @@ import {
 } from 'lucide-react';
 import { MEDIA_TYPE_META, STATUS_LABELS } from '../data/sampleCatalog';
 import type { MediaItem, MediaStatus } from '../types/media';
-import { formatDuration, formatScoreEs, getProgressSummary } from '../utils/recommendations';
+import {
+  formatDuration,
+  formatScoreEs,
+  getCriticReferenceLink,
+  getProgressSummary,
+} from '../utils/recommendations';
 import { PosterArt } from './PosterArt';
 
 interface DetailModalProps {
@@ -47,6 +53,7 @@ export function DetailModal({
 
   const progress = getProgressSummary(item);
   const typeMeta = MEDIA_TYPE_META[item.type];
+  const refLink = getCriticReferenceLink(item);
   const showQuickRegister =
     Boolean(item.isDiscovery) ||
     ((item.type === 'movie' || item.type === 'series') && item.status === 'sin_registrar');
@@ -149,6 +156,21 @@ export function DetailModal({
               </div>
 
               <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {refLink && (
+                  <a
+                    href={refLink.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    id="detail-external-ref-btn"
+                    className={`btn btn-sm ${refLink.shortSource === 'FA' ? 'btn-ref-fa' : 'btn-ref-imdb'}`}
+                    style={{ width: '100%', justifyContent: 'center' }}
+                    title={`Abrir «${item.title}» en ${refLink.source} (nueva pestaña)`}
+                  >
+                    <span>{refLink.label}</span>
+                    <ExternalLink size={14} />
+                  </a>
+                )}
+
                 {item.type === 'movie' && (
                   <div className="summary-bar" style={{ justifyContent: 'space-between', padding: '10px 12px' }}>
                     <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>FilmAffinity</span>

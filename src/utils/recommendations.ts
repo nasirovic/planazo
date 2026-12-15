@@ -48,6 +48,52 @@ export function getPrimaryCriticScore(item: MediaItem): {
   return null;
 }
 
+export interface CriticReferenceLink {
+  source: 'FilmAffinity' | 'IMDb';
+  shortSource: 'FA' | 'IMDb';
+  label: string;
+  url: string;
+}
+
+function cleanTitleForSearch(raw: string): string {
+  return raw.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Devuelve el enlace externo de referencia según el formato:
+ * - Películas -> FilmAffinity España
+ * - Series -> IMDb (filtrado a series de TV)
+ * - Videojuegos / Audiolibros -> null
+ */
+export function getCriticReferenceLink(item: MediaItem): CriticReferenceLink | null {
+  if (item.type === 'movie') {
+    const query = cleanTitleForSearch(item.title) || item.title.trim();
+    const url =
+      item.filmAffinityUrl ||
+      `https://www.filmaffinity.com/es/search.php?stype=title&stext=${encodeURIComponent(query)}`;
+    return {
+      source: 'FilmAffinity',
+      shortSource: 'FA',
+      label: 'Ver en FilmAffinity',
+      url,
+    };
+  }
+  if (item.type === 'series') {
+    const baseTitle = item.originalTitle || item.title;
+    const query = cleanTitleForSearch(baseTitle) || baseTitle.trim();
+    const url =
+      item.imdbUrl ||
+      `https://www.imdb.com/find/?q=${encodeURIComponent(query)}&s=tt&ttype=tv`;
+    return {
+      source: 'IMDb',
+      shortSource: 'IMDb',
+      label: 'Ver en IMDb',
+      url,
+    };
+  }
+  return null;
+}
+
 export function formatScoreEs(score: number): string {
   return score.toFixed(1).replace('.', ',');
 }

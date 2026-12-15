@@ -1,9 +1,10 @@
-import { Ban, BookmarkPlus, Check, Heart, Star } from 'lucide-react';
+import { Ban, BookmarkPlus, Check, ExternalLink, Heart, Star } from 'lucide-react';
 import { MEDIA_TYPE_META, STATUS_LABELS } from '../data/sampleCatalog';
 import type { MediaItem } from '../types/media';
 import {
   formatDuration,
   formatScoreEs,
+  getCriticReferenceLink,
   getEffectiveSessionMinutes,
   getPrimaryCriticScore,
   getProgressSummary,
@@ -19,6 +20,7 @@ interface MediaCardProps {
 
 export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }: MediaCardProps) {
   const critic = getPrimaryCriticScore(item);
+  const refLink = getCriticReferenceLink(item);
   const progress = getProgressSummary(item);
   const showQuickRegister =
     Boolean(item.isDiscovery) ||
@@ -50,14 +52,29 @@ export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }
 
         <div className="poster-overlay-bottom">
           <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-            {critic && (
-              <span
-                className={`score-badge ${critic.shortSource === 'FA' ? 'score-fa' : 'score-imdb'}`}
-                title={`Nota verificada en ${critic.source}`}
-              >
-                {critic.shortSource} {formatScoreEs(critic.score)}
-              </span>
-            )}
+            {critic &&
+              (refLink ? (
+                <a
+                  href={refLink.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`score-badge ${critic.shortSource === 'FA' ? 'score-fa' : 'score-imdb'}`}
+                  title={`Abrir en ${refLink.source} (nota verificada: ${formatScoreEs(critic.score)})`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span>
+                    {critic.shortSource} {formatScoreEs(critic.score)}
+                  </span>
+                  <ExternalLink size={10} />
+                </a>
+              ) : (
+                <span
+                  className={`score-badge ${critic.shortSource === 'FA' ? 'score-fa' : 'score-imdb'}`}
+                  title={`Nota verificada en ${critic.source}`}
+                >
+                  {critic.shortSource} {formatScoreEs(critic.score)}
+                </span>
+              ))}
             {typeof item.personalRating === 'number' && (
               <span className="score-badge score-personal" title="Tu valoración">
                 <Star size={11} fill="currentColor" />
@@ -114,7 +131,7 @@ export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }
 
         <div className="media-card-progress-text">{progress.label}</div>
 
-        {showQuickRegister && (
+        {showQuickRegister ? (
           <div className="card-quick-triage" aria-label="Registrar historial en un toque">
             <button
               type="button"
@@ -152,7 +169,37 @@ export function MediaCard({ item, showTypeTag = false, onSelect, onQuickAction }
               <Ban size={12} />
               <span>No me interesa</span>
             </button>
+            {refLink && (
+              <a
+                href={refLink.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`card-ref-link ${refLink.shortSource === 'FA' ? 'fa' : 'imdb'}`}
+                onClick={(e) => e.stopPropagation()}
+                title={`Abrir «${item.title}» en ${refLink.source}`}
+              >
+                <span>{refLink.label}</span>
+                <ExternalLink size={12} />
+              </a>
+            )}
           </div>
+        ) : (
+          refLink && (
+            <div style={{ marginTop: 'auto', paddingTop: 8 }}>
+              <a
+                href={refLink.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`card-ref-link ${refLink.shortSource === 'FA' ? 'fa' : 'imdb'}`}
+                style={{ width: '100%' }}
+                onClick={(e) => e.stopPropagation()}
+                title={`Abrir «${item.title}» en ${refLink.source}`}
+              >
+                <span>{refLink.label}</span>
+                <ExternalLink size={12} />
+              </a>
+            </div>
+          )
         )}
       </div>
     </article>

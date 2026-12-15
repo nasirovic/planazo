@@ -696,6 +696,82 @@ img {
   color: #ff9aa1;
 }
 
+a.score-badge {
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+a.score-badge:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.18);
+}
+
+.btn-ref-fa {
+  background: var(--fa-soft);
+  border-color: rgba(114, 179, 255, 0.34);
+  color: var(--fa-accent);
+  text-decoration: none;
+}
+
+.btn-ref-fa:hover {
+  background: rgba(114, 179, 255, 0.24);
+  border-color: rgba(114, 179, 255, 0.6);
+  color: #cfe4ff;
+}
+
+.btn-ref-imdb {
+  background: var(--gold-soft);
+  border-color: rgba(245, 197, 24, 0.34);
+  color: var(--gold);
+  text-decoration: none;
+}
+
+.btn-ref-imdb:hover {
+  background: rgba(245, 197, 24, 0.24);
+  border-color: rgba(245, 197, 24, 0.62);
+  color: #ffe27a;
+}
+
+.card-ref-link {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  text-decoration: none;
+  transition: all 0.18s ease;
+}
+
+.card-ref-link.fa {
+  background: rgba(114, 179, 255, 0.08);
+  border-color: rgba(114, 179, 255, 0.24);
+  color: var(--fa-accent);
+}
+
+.card-ref-link.fa:hover {
+  background: rgba(114, 179, 255, 0.2);
+  border-color: rgba(114, 179, 255, 0.55);
+  color: #d8eaff;
+}
+
+.card-ref-link.imdb {
+  background: rgba(245, 197, 24, 0.08);
+  border-color: rgba(245, 197, 24, 0.24);
+  color: var(--gold);
+}
+
+.card-ref-link.imdb:hover {
+  background: rgba(245, 197, 24, 0.2);
+  border-color: rgba(245, 197, 24, 0.55);
+  color: #ffe380;
+}
+
 .status-badge {
   display: inline-flex;
   align-items: center;
