@@ -36,6 +36,7 @@ export function TasteProfileModal({
   const [preferFA, setPreferFA] = useState(true);
   const [preferImdb, setPreferImdb] = useState(true);
   const [onlyRecentMovies, setOnlyRecentMovies] = useState(true);
+  const [onlyRecentSeries, setOnlyRecentSeries] = useState(true);
   const [limitAudiobooksInHero, setLimitAudiobooksInHero] = useState(true);
   const [customNote, setCustomNote] = useState('');
   const [confirmClearType, setConfirmClearType] = useState<MediaType | null>(null);
@@ -50,6 +51,7 @@ export function TasteProfileModal({
     setPreferFA(profile.preferHighFilmAffinityForMovies);
     setPreferImdb(profile.preferHighImdbForSeries);
     setOnlyRecentMovies((profile.maxMovieAgeYears ?? 30) > 0);
+    setOnlyRecentSeries((profile.maxSeriesAgeYears ?? 5) > 0);
     setLimitAudiobooksInHero(profile.limitAudiobooksInHero ?? true);
     setCustomNote(profile.customNote);
     setConfirmClearType(null);
@@ -74,6 +76,7 @@ export function TasteProfileModal({
       preferHighFilmAffinityForMovies: preferFA,
       preferHighImdbForSeries: preferImdb,
       maxMovieAgeYears: onlyRecentMovies ? 30 : 0,
+      maxSeriesAgeYears: onlyRecentSeries ? 5 : 0,
       limitAudiobooksInHero,
       customNote: customNote.trim(),
     });
@@ -146,6 +149,16 @@ export function TasteProfileModal({
                 />
                 <span>
                   No sugerir películas de hace más de 30 años (solo desde {new Date().getFullYear() - 30} en adelante)
+                </span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={onlyRecentSeries}
+                  onChange={(e) => setOnlyRecentSeries(e.target.checked)}
+                />
+                <span>
+                  Solo sugerir series de los últimos 5 años (desde {new Date().getFullYear() - 5} en adelante)
                 </span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 400, cursor: 'pointer' }}>

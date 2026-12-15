@@ -545,14 +545,25 @@ export function advanceShelfCycle(
 }
 
 export function isAllowedByMovieAge(item: MediaItem, profile: TasteProfile): boolean {
-  if (item.type !== 'movie') return true;
-  if (!profile.maxMovieAgeYears || profile.maxMovieAgeYears <= 0) return true;
   if (typeof item.year !== 'number') return true;
-  // Aplicar el límite de antigüedad a sugerencias y obras sin registrar (si el usuario guarda una clásica manualmente como pendiente/empezada, se respeta)
-  if (item.isDiscovery || item.isSample || item.status === 'sin_registrar') {
-    const minYear = new Date().getFullYear() - profile.maxMovieAgeYears;
-    return item.year >= minYear;
+  // Aplicar el límite de antigüedad a sugerencias y obras sin registrar
+  // (si el usuario guarda una obra antigua manualmente como pendiente/empezada, se respeta)
+  const isUnownedOrSuggestion = item.isDiscovery || item.isSample || item.status === 'sin_registrar';
+  if (!isUnownedOrSuggestion) return true;
+
+  const currentYear = new Date().getFullYear();
+
+  if (item.type === 'movie') {
+    if (!profile.maxMovieAgeYears || profile.maxMovieAgeYears <= 0) return true;
+    return item.year >= currentYear - profile.maxMovieAgeYears;
   }
+
+  if (item.type === 'series') {
+    const maxSeriesAge = profile.maxSeriesAgeYears ?? 5;
+    if (maxSeriesAge <= 0) return true;
+    return item.year >= currentYear - maxSeriesAge;
+  }
+
   return true;
 }
 

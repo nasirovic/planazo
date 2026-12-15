@@ -1081,7 +1081,7 @@ export function App() {
                   <div className="section-header">
                     <div>
                       <p className="section-kicker">
-                        Cine FilmAffinity (últimos 30 años) · Series IMDb · {unknownEligible.length} obras en el
+                        Cine FilmAffinity (últimos 30 años) · Series IMDb (últimos 5 años) · {unknownEligible.length} obras en el
                         radar · Rota cada 2 h
                       </p>
                       <h2 id="heading-radar" className="section-title">

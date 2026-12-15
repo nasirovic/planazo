@@ -120,6 +120,8 @@ export interface TasteProfile {
   preferHighImdbForSeries: boolean;
   /** Antigüedad máxima en años para sugerencias automáticas de películas (0 = sin límite) */
   maxMovieAgeYears: number;
+  /** Antigüedad máxima en años para sugerencias automáticas de series (0 = sin límite) */
+  maxSeriesAgeYears: number;
   /** En sugerencias generales ("Todo"), prioriza cine/series/juegos y muestra audiolibros solo ocasionalmente */
   limitAudiobooksInHero: boolean;
   customNote: string;
